@@ -55,7 +55,7 @@ test("gq new --variant commerce writes a WooCommerce CMS without WPGraphQL", asy
     const installed = Object.keys(composer.require).some((name) => name.endsWith(`/${plugin}`));
     assert.ok(installed, plugin);
   }
-  assert.equal(composer.require["wp-plugin/woocommerce"], "11.2.1");
+  assert.equal(composer.require["wp-plugin/woocommerce"], "11.3.1");
   assert.equal(composer.require["getquick/getquick-ecommerce"], "0.4.4");
   assert.ok(!Object.keys(composer.require).some((name) => name.includes("graphql")));
 
