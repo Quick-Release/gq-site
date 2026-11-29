@@ -3,6 +3,13 @@
 All notable changes to `@getquick/site` are recorded here. Versions follow
 [Semantic Versioning](https://semver.org/); each release is tagged `v<version>`.
 
+## 0.45.2 — 2026-11-29
+
+- New content and commerce CMS scaffolds pin Safe SVG 2.5.2, Simple History
+  5.37.0, and S3 Uploads 3.0.14. Content pins WPGraphQL 2.29.0, and commerce
+  pins WooCommerce 11.3.1. Existing Sites manage these pins in their own
+  `apps/cms/composer.json`.
+
 ## 0.45.1 — 2026-11-23
 
 - `gq cloudflare ci` ensures seven-day object expiry on new and existing CI
