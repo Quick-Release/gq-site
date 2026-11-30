@@ -18,13 +18,21 @@ const MINIMUM_SECRET_LENGTH = 12;
 
 const scope = new AsyncLocalStorage();
 
-// Configuration a command reads from Sigillo and prints by design (the CI
-// broker's URL, an App's ID or slug): named for what it is, never a
-// credential. Every other value read is a secret (default-deny).
-const PUBLIC_SETTING = /_(?:URL|ORIGIN|HOST|DOMAIN|ID|SLUG|NAME|BUCKET|ENDPOINT)$/u;
+// The configuration gq reads from Sigillo and prints by design, by name: the
+// CI broker's URL, the GETQUICK CI App's ID, slug and installation, and Plugin
+// telemetry's two addresses. Every other value read is a secret
+// (default-deny), the telemetry registry's client ID included.
+const PUBLIC_SETTINGS = new Set([
+  "GQ_CI_BROKER_URL",
+  "GQ_CI_GITHUB_APP_ID",
+  "GQ_CI_GITHUB_APP_SLUG",
+  "GQ_CI_GITHUB_APP_INSTALLATION_ID",
+  "GQ_TELEMETRY_REGISTRY_URL",
+  "GQ_TELEMETRY_RECEIVER_URL",
+]);
 
 export function isPublicSettingName(name) {
-  return PUBLIC_SETTING.test(String(name));
+  return PUBLIC_SETTINGS.has(String(name));
 }
 
 // Words that make a variable's name a credential's: its value is registered.
@@ -78,21 +86,54 @@ export function redactKnownSecrets(text) {
   return output;
 }
 
+// The longest end of `text` that is the start of a registered secret (but not
+// a whole one): what a write must hold back, so a secret split across two
+// writes is still seen whole.
+function pendingPrefixLength(text) {
+  const secrets = scope.getStore();
+  if (!secrets || secrets.size === 0) return 0;
+  let longest = 0;
+  for (const secret of secrets) {
+    const limit = Math.min(secret.length - 1, text.length);
+    for (let length = limit; length > longest; length -= 1) {
+      if (secret.startsWith(text.slice(text.length - length))) {
+        longest = length;
+        break;
+      }
+    }
+  }
+  return longest;
+}
+
 // `stream` with every write passed through redactKnownSecrets; everything
 // else (isTTY, columns, on, …), as Clack's prompts read it, is the stream's.
+// A write that ends with the start of a registered secret holds that end back
+// until the next write (or flushRedacted(), which run() calls when it ends), so
+// two writes can't carry one secret past it. Without one, a write goes out at
+// once.
 export function redactingStream(stream) {
+  let pending = "";
+  const emit = (text, rest) => (text ? stream.write(redactKnownSecrets(text), ...rest) : true);
   return new Proxy(stream, {
     get(target, property) {
+      if (property === "flushRedacted") {
+        return () => {
+          const text = pending;
+          pending = "";
+          emit(text, []);
+        };
+      }
       if (property === "write") {
-        return (chunk, ...rest) =>
-          target.write(
-            typeof chunk === "string"
-              ? redactKnownSecrets(chunk)
-              : chunk instanceof Uint8Array
-                ? redactKnownSecrets(Buffer.from(chunk).toString("utf8"))
-                : chunk,
-            ...rest,
-          );
+        return (chunk, ...rest) => {
+          if (typeof chunk !== "string" && !(chunk instanceof Uint8Array)) {
+            return target.write(chunk, ...rest);
+          }
+          const text =
+            pending + (typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8"));
+          const held = pendingPrefixLength(text);
+          pending = text.slice(text.length - held);
+          return emit(text.slice(0, text.length - held), rest);
+        };
       }
       const value = Reflect.get(target, property, target);
       return typeof value === "function" ? value.bind(target) : value;

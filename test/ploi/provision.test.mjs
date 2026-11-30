@@ -236,11 +236,13 @@ test("plans the switch from a git repository to custom deployments", async () =>
   assert.match(deployments.title, /Quick-Release\/larkspur/u);
 });
 
-function repositoryClient({ env, failCustom = false }) {
+function repositoryClient({ env, failCustom = false, missing = false }) {
   const state = { env, repository: { provider: "github" }, writes: [] };
   state.client = {
-    async request(method, path, body) {
+    async request(method, path, body, { allowNotFound = false } = {}) {
       state.writes.push(`${method} ${path}`);
+      // Ploi's 404 for a site without a .env.
+      if (method === "GET" && path === "/sites/10/env" && missing) return allowNotFound ? null : {};
       if (method === "GET" && path === "/sites/10/env") return { data: state.env };
       if (method === "GET" && path === "/sites/10/repository")
         return { data: { repository: state.repository } };
@@ -345,7 +347,14 @@ test("adds the WP-Cron crontab as the site's user, every minute", async () => {
 });
 
 test("never rewrites a .env Ploi answered without one: only a 404 means it's missing", async () => {
-  for (const answer of [{}, { content: "" }, { content: "  \n" }, { data: null }]) {
+  for (const answer of [
+    {},
+    { content: "" },
+    { content: "  \n" },
+    { data: null },
+    { content: "Permission denied" },
+    { content: "<html>Server Error</html>" },
+  ]) {
     const fixture = provisionedFixture();
     fixture.gets["/sites/10/env"] = answer;
     const state = await inspect(fakeClient(fixture), config, resolvesToServer);
@@ -408,4 +417,78 @@ test("a generated database password never reaches output, even in Ploi's refusal
     assert.ok(password);
     assert.ok(!redactKnownSecrets(error.message).includes(password));
   });
+});
+
+test("repairs the database credentials inside the existing .env, keeping every other line", async () => {
+  const existing = [
+    "DB_NAME='old_name'",
+    "DB_USER='old_name'",
+    "DB_PASSWORD='old'",
+    "WP_HOME='https://custom.example.test'",
+    "AUTH_KEY='kept-salt'",
+    "GQ_TELEMETRY_DISABLED='1'",
+    "CUSTOM_SETTING='kept'",
+    "",
+  ].join("\n");
+  const fixture = provisionedFixture();
+  fixture.gets["/sites/10/env"] = { content: existing };
+  const client = fakeClient(fixture);
+  const state = await inspect(client, config, resolvesToServer);
+  assert.equal(
+    planActions(config, state).find((item) => item.id === "database-credentials").kind,
+    "update",
+  );
+
+  await applyAction({ id: "database-credentials" }, { client, config, state, pollMs: 1 });
+
+  const envWrite = client.writes.find((write) => write.path === "/sites/10/env");
+  const userWrite = client.writes.find(
+    (write) => write.path === "/databases/5/users" && write.method === "POST",
+  );
+  const env = envWrite.body.content;
+  assert.match(env, /^DB_NAME='larkspur_staging'$/mu);
+  assert.match(env, /^DB_USER='larkspur_staging'$/mu);
+  assert.match(env, new RegExp(`^DB_PASSWORD='${userWrite.body.password}'$`, "mu"));
+  for (const kept of [
+    "WP_HOME='https://custom.example.test'",
+    "AUTH_KEY='kept-salt'",
+    "GQ_TELEMETRY_DISABLED='1'",
+    "CUSTOM_SETTING='kept'",
+  ]) {
+    assert.ok(env.includes(kept), kept);
+  }
+});
+
+test("a .env is ready by its parsed DB_NAME, however it is quoted", () => {
+  for (const line of [
+    "DB_NAME='larkspur_staging'",
+    'DB_NAME="larkspur_staging"',
+    "DB_NAME=larkspur_staging",
+    "export DB_NAME = larkspur_staging",
+  ]) {
+    assert.ok(isEnvReady(`${line}\nAUTH_KEY='salt'\n`, "larkspur_staging"), line);
+  }
+  assert.ok(!isEnvReady("# DB_NAME='larkspur_staging'\nAUTH_KEY='salt'\n", "larkspur_staging"));
+});
+
+test("never removes the git repository without a readable .env to restore, or Ploi's 404", async () => {
+  const unreadable = repositoryClient({ env: "Permission denied" });
+  const state = { site: { id: 10 }, repository: { provider: "github" } };
+  await assert.rejects(
+    applyAction({ id: "deployments" }, { client: unreadable.client, config, state, pollMs: 1 }),
+    /couldn't read the site \.env/u,
+  );
+  assert.ok(!unreadable.writes.some((write) => write.startsWith("DELETE")));
+
+  const missing = repositoryClient({ env: null, missing: true });
+  await applyAction(
+    { id: "deployments" },
+    {
+      client: missing.client,
+      config,
+      state: { site: { id: 10 }, repository: { provider: "github" } },
+      pollMs: 1,
+    },
+  );
+  assert.ok(missing.writes.includes("DELETE /sites/10/repository"));
 });

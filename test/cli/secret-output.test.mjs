@@ -59,16 +59,14 @@ test("short values aren't registered, and nothing is masked outside a run's scop
 });
 
 test("only configuration named as such is left out of the registry", () => {
-  for (const name of [
-    "GQ_CI_BROKER_URL",
-    "GQ_TELEMETRY_REGISTRY_CLIENT_ID",
-    "GQ_CI_GITHUB_APP_SLUG",
-  ]) {
+  for (const name of ["GQ_CI_BROKER_URL", "GQ_CI_GITHUB_APP_ID", "GQ_CI_GITHUB_APP_SLUG"]) {
     assert.ok(isPublicSettingName(name), name);
   }
   for (const name of [
     "GQ_TELEMETRY_PRIVATE_KEY",
+    "GQ_TELEMETRY_REGISTRY_CLIENT_ID",
     "GQ_TELEMETRY_REGISTRY_CLIENT_SECRET",
+    "SOME_SERVICE_ID",
     "COMPOSER_AUTH",
     "GITHUB_PACKAGES_TOKEN",
     "SOMETHING_NEW",
@@ -114,5 +112,21 @@ test("a credential-named variable holding a path (SSH_AUTH_SOCK) isn't registere
       redactKnownSecrets("/run/user/1000/gcr/ssh-agent ~/keys/service-account.json"),
       "/run/user/1000/gcr/ssh-agent ~/keys/service-account.json",
     );
+  });
+});
+
+test("a secret split across two writes never reaches the stream, and output without one isn't held", async () => {
+  const seed = "split-secret-0123456789";
+  await withSecretScope(async () => {
+    const out = sink();
+    const stream = redactingStream(out);
+    stream.write("Run it? ");
+    assert.equal(out.text(), "Run it? ", "nothing registered: written at once");
+    registerSecret(seed);
+    stream.write(`before ${seed.slice(0, 9)}`);
+    stream.write(`${seed.slice(9)} after\n`);
+    stream.flushRedacted();
+    assert.ok(!out.text().includes(seed));
+    assert.equal(out.text(), "Run it? before [redacted] after\n");
   });
 });

@@ -123,13 +123,12 @@ signature, such as the `token` in a site's `deploy_webhook_url`. Booleans and
 nulls stay. The other `ploi` and `cloudflare` commands print only selected,
 non-secret fields.
 A Site's `.env` in an `environment.*` operation's response or request is
-printed default-deny: values only for configuration names such as `WP_HOME`,
-`DB_NAME` and `GQ_TELEMETRY_SITE_ID`, every other value and any line gq
-can't place as `[redacted]`, after decoding a `.env` JSON-encoded inside the
-field. Ploi's answer to a `.env` request that fails is never shown, only its
-HTTP status, since it may repeat the `.env`. And every secret value a command
-has read from Sigillo or made, such as a telemetry key, is replaced with
-`[redacted]` in anything `gq` prints.
+printed as variable names only, `NAME=[redacted]`, never a value, comment or
+other line; a JSON property whose name couldn't be a variable's isn't printed.
+A `.env` write prints only that it succeeded, and a failed `.env` request only
+its HTTP status. Malformed `--data` is reported without echoing it. Every
+secret value a command has read from Sigillo or made, such as a telemetry
+key, is replaced with `[redacted]` in anything `gq` prints.
 The `cloudflare accounts|zones|zone|dns` commands are read-only.
 
 `gq offboard` records `offboarded` in `gq.ops.json`, then cuts a Site's public

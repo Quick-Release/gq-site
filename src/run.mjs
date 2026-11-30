@@ -40,9 +40,25 @@ export async function run(
     out: (line) => out.write(`${line}\n`),
     err: (line) => err.write(`${line}\n`),
   };
-  return withSecretScope(() =>
-    runInScope(argv, { cwd, env, fetch, exec, lookup, clock, stdin, io, interactive }),
-  );
+  return withSecretScope(async () => {
+    try {
+      return await runInScope(argv, {
+        cwd,
+        env,
+        fetch,
+        exec,
+        lookup,
+        clock,
+        stdin,
+        io,
+        interactive,
+      });
+    } finally {
+      // Whatever a write held back (the start of a secret) goes out, masked.
+      out.flushRedacted();
+      err.flushRedacted();
+    }
+  });
 }
 
 async function runInScope(argv, { cwd, env, fetch, exec, lookup, clock, stdin, io, interactive }) {

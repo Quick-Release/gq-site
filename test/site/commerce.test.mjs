@@ -259,7 +259,12 @@ test("ploi provision's proxy-secret step reads the .env as Ploi answers it, and 
     assert.match(writes[0].body.content, /^DB_PASSWORD='pw'$/mu, "every other line is kept");
   }
 
-  for (const answer of [{}, { content: "" }, { content: "  \n" }]) {
+  for (const answer of [
+    {},
+    { content: "" },
+    { content: "  \n" },
+    { content: "Permission denied" },
+  ]) {
     const writes = [];
     const unreadable = {
       async request(method, path, body) {

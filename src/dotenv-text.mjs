@@ -1,13 +1,15 @@
 // .env editing shared by commands that patch a site's environment file.
 //
-// A .env is read as its top-level assignments, each with the whole span of its
-// value: a value in single or double quotes runs to its closing quote, over as
-// many lines as it takes (a PEM key), so a line inside it that looks like an
-// assignment is part of that value, never one of its own. Indented, `export`ed
-// and spaced assignments (`KEY = value`) are read too; an unquoted value, or
-// one whose quote never closes, ends with its line.
+// A .env is read as the CMS reads it (vlucas/phpdotenv): line by line, a line
+// ending with \r\n, \n or a bare \r, and an assignment name of letters,
+// digits, `_` and `.` (`NOTES.VALUE` too), optionally `export`ed, with spaces
+// around `=`. A value in single or double quotes runs to its closing quote,
+// over as many lines as it takes (a PEM key), so a line inside it that looks
+// like an assignment is part of that value, never one of its own. An unquoted
+// value, or one whose quote never closes, ends with its line. Line endings are
+// kept as they are.
 
-const ASSIGNMENT_START = /^[ \t]*(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)[ \t]*=[ \t]*/u;
+const ASSIGNMENT_START = /^[ \t]*(?:export[ \t]+)?([A-Za-z0-9_.]+)[ \t]*=[ \t]*/u;
 
 // The top-level assignments of `source`, in order: { name, value, start, end }
 // where `start`..`end` is the assignment's whole text (its line ending not
@@ -50,18 +52,40 @@ export function hasAssignment(source, key) {
   return dotenvAssignments(source).some(({ name }) => name === key);
 }
 
-// Sets each key in place (or appends it as a line of its own), leaving every
-// other line — salts, comments, WP_SITEURL="${WP_HOME}/wp", quoted values over
-// several lines — as it is. Every top-level assignment of a key is set, so an
-// `export`ed, spaced or repeated one never keeps an old value.
+// Whether `source` is a .env gq can stand on: at least one assignment, and no
+// line outside one but blank lines and comments. Anything else (an error
+// page, "Permission denied") is never taken for a .env, so nothing is ever
+// written over it.
+export function isParseableDotenv(source) {
+  if (typeof source !== "string") return false;
+  const assignments = dotenvAssignments(source);
+  if (assignments.length === 0) return false;
+  let cursor = 0;
+  for (const { start, end } of [...assignments, { start: source.length, end: source.length }]) {
+    const between = source.slice(cursor, start);
+    if (between.split(/\r\n|\n|\r/u).some((line) => line.trim() && !line.trim().startsWith("#"))) {
+      return false;
+    }
+    cursor = end;
+  }
+  return true;
+}
+
+// Sets each key in place (or appends it as a line of its own, with the file's
+// own line ending), leaving every other line — salts, comments,
+// WP_SITEURL="${WP_HOME}/wp", quoted values over several lines — as it is.
+// Every top-level assignment of a key is set, so an `export`ed, spaced or
+// repeated one never keeps an old value.
 export function applyEnv(source, values) {
   let output = source;
   const changed = [];
+  const ending = lineEnding(source);
   for (const [key, value] of Object.entries(values)) {
     const line = `${key}='${value}'`;
     const spans = dotenvAssignments(output).filter(({ name }) => name === key);
     if (spans.length === 0) {
-      output = `${output.replace(/\n*$/u, "\n")}${line}\n`;
+      const body = output.replace(/(?:\r\n|\n|\r)*$/u, "");
+      output = `${body}${body ? ending : ""}${line}${ending}`;
       changed.push(key);
       continue;
     }
@@ -76,88 +100,48 @@ export function applyEnv(source, values) {
   return { output, changed };
 }
 
-// The names whose values a Site's .env may show: configuration, never a
-// credential. Every other value is shown as [redacted] (default-deny).
-export const PUBLIC_ENV_NAMES = Object.freeze(
-  new Set([
-    "WP_ENV",
-    "WP_ENVIRONMENT_TYPE",
-    "WP_HOME",
-    "WP_SITEURL",
-    "DB_NAME",
-    "DB_USER",
-    "DB_HOST",
-    "DB_PREFIX",
-    "GRAPHQL_DEBUG",
-    "GRAPHQL_CORS_ORIGINS",
-    "GETQUICK_FRONTEND_URL",
-    "S3_UPLOADS_BUCKET",
-    "S3_UPLOADS_ENDPOINT",
-    "S3_UPLOADS_BUCKET_URL",
-    "DISABLE_WP_CRON",
-    "GQ_TELEMETRY_SITE_ID",
-    "GQ_TELEMETRY_URL",
-    "GQ_TELEMETRY_KEY_ID",
-    "GQ_TELEMETRY_DISABLED",
-  ]),
-);
-
 export const REDACTED_VALUE = "[redacted]";
 
-// An environment variable's usual name. Any other "name" (a stray line such as
-// a base64 key ending in `=`) may itself be a secret, so it is never shown.
-const CONVENTIONAL_NAME = /^[A-Z][A-Z0-9_]*$/u;
-
-// `source` with every value masked but those of PUBLIC_ENV_NAMES, kept as
-// written. A line that isn't an assignment (a comment, a stray line), or whose
-// name isn't a conventional one, is masked whole, unless it is blank; nothing
-// a parser can't place is shown.
-export function maskDotenv(source) {
-  const parts = [];
-  let cursor = 0;
-  for (const assignment of dotenvAssignments(source)) {
-    parts.push(maskLines(source.slice(cursor, assignment.start)));
-    const text = source.slice(assignment.start, assignment.end);
-    parts.push(
-      PUBLIC_ENV_NAMES.has(assignment.name) && isPlainValue(text)
-        ? text
-        : CONVENTIONAL_NAME.test(assignment.name)
-          ? `${assignment.name}=${REDACTED_VALUE}`
-          : REDACTED_VALUE,
-    );
-    cursor = assignment.end;
-  }
-  parts.push(maskLines(source.slice(cursor)));
-  return parts.join("");
+// A name gq may print: the CMS's grammar, and either a separator (`_`, `.`)
+// or at most 16 characters. A long run of letters and digits with neither is
+// as likely a key (a base64 seed ending in `=`) as a name, so it's never shown.
+function isPrintableName(name) {
+  return /^[A-Za-z0-9_.]+$/u.test(name) && (name.length <= 16 || /[_.]/u.test(name));
 }
 
-// A configuration value gq may show: one line, nothing after it, and only the
-// characters URLs, hostnames, names and flags use (no `@`, so no
-// `user:password@host`; no `#`, `;` or space, so nothing trails it). Anything
-// else is masked, even under an allowed name.
-const PLAIN_VALUE = /^(?:'[A-Za-z0-9._:/,-]*'|"[A-Za-z0-9._:/,-]*"|[A-Za-z0-9._:/,-]*)[ \t]*$/u;
-
-function isPlainValue(text) {
-  if (/[\r\n]/u.test(text)) return false;
-  const match = ASSIGNMENT_START.exec(text);
-  return Boolean(match) && PLAIN_VALUE.test(text.slice(match[0].length));
+// Whether `name` (a variable's, or a JSON property's beside a .env) may be
+// printed.
+export function printableName(name) {
+  return isPrintableName(String(name));
 }
 
-// Whole lines that aren't assignments: blank ones and line endings kept,
-// any other text masked.
-function maskLines(text) {
-  return text.replace(/[^\r\n]+/gu, (line) => (line.trim() ? REDACTED_VALUE : line));
+// `source` as names only: `NAME=[redacted]` for each top-level assignment
+// whose name may be printed, one per line, and nothing else — no value, no
+// comment, no line that isn't an assignment.
+export function dotenvNamesOnly(source) {
+  return dotenvAssignments(source)
+    .filter(({ name }) => isPrintableName(name))
+    .map(({ name }) => `${name}=${REDACTED_VALUE}`)
+    .join("\n");
 }
 
+// The first line ending `source` uses, else \n.
+function lineEnding(source) {
+  return /\r\n|\n|\r/u.exec(source)?.[0] ?? "\n";
+}
+
+// The end of the line starting at `from`, before its ending (\r\n, \n or \r).
 function endOfLine(source, from) {
-  const newline = source.indexOf("\n", from);
-  const end = newline === -1 ? source.length : newline;
-  return end > from && source[end - 1] === "\r" ? end - 1 : end;
+  const match = /\r\n|\n|\r/gu;
+  match.lastIndex = from;
+  const found = match.exec(source);
+  return found ? found.index : source.length;
 }
 
+// Where the line after the one ending at `lineEnd` starts.
 function nextLine(source, lineEnd) {
-  const newline = source.indexOf("\n", lineEnd);
-  return newline === -1 ? source.length + 1 : newline + 1;
+  if (lineEnd >= source.length) return source.length + 1;
+  return source.startsWith("\r\n", lineEnd) ? lineEnd + 2 : lineEnd + 1;
 }
 
 // The index of the quote closing a value opened at `from`, or -1. A double-

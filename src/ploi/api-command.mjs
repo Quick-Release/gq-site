@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { printValue } from "../cli/output.mjs";
-import { maskDotenv } from "../dotenv-text.mjs";
+import { dotenvNamesOnly, printableName } from "../dotenv-text.mjs";
 import { redactSecrets } from "../cli/redact.mjs";
 import { createPloiClient } from "./api-client.mjs";
 import { ploiCatalog } from "./api-endpoints.mjs";
@@ -148,24 +148,38 @@ export async function runPloiApiCommand({ context, parsed, fetch, io, interactiv
       }),
     interactive,
   );
+  // A .env write's answer may repeat the .env: only that it succeeded.
+  if (isEnvironmentOperation(endpoint) && endpoint.method !== "GET") {
+    printValue(io, { operation: endpoint.id, status: "updated" }, { json: true });
+    return;
+  }
   printValue(io, redactSecrets(maskEnvironment(endpoint, result)), { json: true });
 }
 
 // An `environment.*` operation's response and request may carry a Site's .env
-// in any field, so every string in them is printed default-deny: read as a
-// .env (decoded first when JSON-encoded), with values only for names on
-// dotenv-text.mjs's list; every other value, and any other text, [redacted].
+// in any field, so they print names only: every string is read as a .env
+// (decoded first when JSON-encoded) and shown as `NAME=[redacted]` lines, and
+// a property whose name couldn't be a variable's (a key Ploi returned as one)
+// isn't printed at all. No value, comment or stray line is ever shown.
 function maskEnvironment(endpoint, value) {
-  if (!endpoint.id.startsWith("environment.")) return value;
+  if (!isEnvironmentOperation(endpoint)) return value;
   const mask = (entry) => {
-    if (typeof entry === "string") return maskDotenv(decodeJsonString(entry));
+    if (typeof entry === "string") return dotenvNamesOnly(decodeJsonString(entry));
     if (Array.isArray(entry)) return entry.map(mask);
     if (entry && typeof entry === "object") {
-      return Object.fromEntries(Object.entries(entry).map(([name, item]) => [name, mask(item)]));
+      return Object.fromEntries(
+        Object.entries(entry)
+          .filter(([name]) => printableName(name))
+          .map(([name, item]) => [name, mask(item)]),
+      );
     }
     return entry;
   };
   return mask(value);
+}
+
+function isEnvironmentOperation(endpoint) {
+  return endpoint.id.startsWith("environment.");
 }
 
 // A string JSON-encoded (perhaps more than once) as a string, decoded.
@@ -230,14 +244,18 @@ function parseNameValues(entries, option, { repeated = false } = {}) {
   return result;
 }
 
+// JSON.parse's own message quotes the input, which may be a .env or a
+// token, so the error names only where the JSON came from.
 function parseJson(value, source) {
+  let parsed;
+  let valid = true;
   try {
-    return JSON.parse(value);
-  } catch (error) {
-    throw new Error(`${source} must contain valid JSON: ${error.message}`, {
-      cause: error,
-    });
+    parsed = JSON.parse(value);
+  } catch {
+    valid = false;
   }
+  if (!valid) throw new Error(`${source} isn't valid JSON.`);
+  return parsed;
 }
 
 function positiveInteger(value, option) {

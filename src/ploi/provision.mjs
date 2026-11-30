@@ -16,12 +16,12 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { registerSecret } from "../cli/secret-output.mjs";
-import { applyEnv } from "../dotenv-text.mjs";
+import { applyEnv, dotenvAssignments, isParseableDotenv, parseDotenv } from "../dotenv-text.mjs";
 import { updateManifest } from "../manifest/manifest.mjs";
 import { isCommerce } from "../manifest/variant.mjs";
 import { createReporter } from "../cli/reporter.mjs";
 import { findCrontab, wpCronCrontab } from "./crontabs.mjs";
-import { createPloiServerClient, ploiEnvText } from "./server-client.mjs";
+import { createPloiServerClient, ploiEnvAnswer, ploiEnvText } from "./server-client.mjs";
 
 const placeholderPattern = /replace-me|replace-with/u;
 // What the storefront's BFF proves itself to GQ eCommerce with: the CMS and
@@ -70,17 +70,7 @@ export function readProvisionConfig(root, ops, configPath = join(root, "gq.ops.j
 // from the configured admin/frontend hostnames.
 export function renderEnv(
   template,
-  {
-    database,
-    password,
-    adminDomain,
-    frontendDomain,
-    secret = () => {
-      const salt = randomBytes(48).toString("base64url");
-      registerSecret(salt);
-      return salt;
-    },
-  },
+  { database, password, adminDomain, frontendDomain, secret = generatedSalt },
 ) {
   const env = template
     .replace(/^WP_HOME=.*$/mu, `WP_HOME='https://${adminDomain}'`)
@@ -96,12 +86,59 @@ export function renderEnv(
   return env;
 }
 
+// Ready when its parsed DB_NAME is the database, however it is quoted, and no
+// value is still a template placeholder.
 export function isEnvReady(env, database) {
+  if (typeof env !== "string") return false;
+  const assignments = dotenvAssignments(env);
   return (
-    typeof env === "string" &&
-    env.includes(`DB_NAME='${database}'`) &&
-    !placeholderPattern.test(env)
+    parseDotenv(env).DB_NAME === database &&
+    !assignments.some(({ value }) => placeholderPattern.test(value))
   );
+}
+
+// The site .env with the database's credentials set in place, and any salt
+// still a template placeholder generated, every other line kept (custom
+// settings, GQ_TELEMETRY_*). For a readable .env; only a confirmed-missing
+// one is written from the template.
+export function repairEnv(current, { database, password, secret = generatedSalt }) {
+  const salts = Object.fromEntries(
+    dotenvAssignments(current)
+      .filter(({ name, value }) => /(?:KEY|SALT)$/u.test(name) && placeholderPattern.test(value))
+      .map(({ name }) => [name, secret()]),
+  );
+  const { output } = applyEnv(current, {
+    DB_NAME: database,
+    DB_USER: database,
+    DB_PASSWORD: password,
+    ...salts,
+  });
+  if (dotenvAssignments(output).some(({ value }) => placeholderPattern.test(value))) {
+    throw new Error(
+      "The site .env still has template placeholders gq can't fill; check it in Ploi.",
+    );
+  }
+  return output;
+}
+
+function generatedSalt() {
+  const salt = randomBytes(48).toString("base64url");
+  registerSecret(salt);
+  return salt;
+}
+
+// The .env a database step writes: the existing one repaired when Ploi gave a
+// readable one, else (Ploi's 404) the template rendered.
+function databaseEnv(config, state, password) {
+  if (state.envStatus === "present" && typeof state.env === "string") {
+    return repairEnv(state.env, { database: config.database, password });
+  }
+  return renderEnv(config.envTemplate, {
+    database: config.database,
+    password,
+    adminDomain: config.domain,
+    frontendDomain: config.frontendDomain,
+  });
 }
 
 export async function inspect(client, config, resolveHost) {
@@ -149,10 +186,11 @@ export async function inspect(client, config, resolveHost) {
     ]);
     state.site = site.data ?? state.site;
     state.repository = repository?.data?.repository ?? null;
-    state.env = ploiEnvText(env);
-    // Only Ploi's 404 says the .env is missing. An answer without a readable
-    // .env (empty, or a shape gq doesn't know) is never taken for one.
-    state.envStatus = env === null ? "missing" : state.env?.trim() ? "present" : "unreadable";
+    // Only Ploi's 404 says the .env is missing, and only text that parses as
+    // a .env is one; anything else is unreadable, and never written over.
+    const answer = ploiEnvAnswer(env);
+    state.env = answer.text;
+    state.envStatus = answer.status;
     state.envReady = isEnvReady(state.env, config.database);
     state.deployScript = deployScript.deploy_script ?? "";
     state.certificate =
@@ -355,11 +393,17 @@ export async function applyAction(action, context) {
       // Removing the git repository may reset the site directory, so the
       // Ploi-managed .env (database credentials, salts) is restored after.
       const envPath = `/sites/${siteId()}/env`;
-      const readEnv = async () => {
-        const response = await client.request("GET", envPath, undefined, { allowNotFound: true });
-        return ploiEnvText(response);
-      };
-      const env = state.repository ? await readEnv() : null;
+      const readEnv = async () =>
+        ploiEnvAnswer(await client.request("GET", envPath, undefined, { allowNotFound: true }));
+      const backup = state.repository ? await readEnv() : null;
+      // Never removed without a .env to restore, or Ploi's word that there is
+      // none.
+      if (backup?.status === "unreadable") {
+        throw new Error(
+          "gq couldn't read the site .env to keep it across the switch, so it didn't remove the git repository: check the .env in Ploi, then re-run.",
+        );
+      }
+      const env = backup?.status === "present" ? backup.text : null;
       try {
         if (state.repository) {
           await client.request("DELETE", `/sites/${siteId()}/repository`);
@@ -381,7 +425,7 @@ export async function applyAction(action, context) {
       } finally {
         // Runs even if the switch failed half-way: never leave the site
         // without its .env.
-        if (typeof env === "string" && env.trim() && (await readEnv()) !== env) {
+        if (env !== null && (await readEnv()).text !== env) {
           await client.request("PATCH", envPath, { content: env });
         }
       }
@@ -390,12 +434,7 @@ export async function applyAction(action, context) {
     case "database-credentials": {
       const password = randomBytes(24).toString("base64url");
       registerSecret(password);
-      const env = renderEnv(config.envTemplate, {
-        database: config.database,
-        password,
-        adminDomain: config.domain,
-        frontendDomain: config.frontendDomain,
-      });
+      const env = databaseEnv(config, state, password);
       const usersPath = `/databases/${state.database.id}/users`;
       const findUser = async () =>
         ((await client.request("GET", usersPath)).data ?? []).find(
@@ -423,12 +462,7 @@ export async function applyAction(action, context) {
       // password.
       const password = randomBytes(24).toString("base64url");
       registerSecret(password);
-      const env = renderEnv(config.envTemplate, {
-        database: config.database,
-        password,
-        adminDomain: config.domain,
-        frontendDomain: config.frontendDomain,
-      });
+      const env = databaseEnv(config, state, password);
       await client.request("PATCH", `/sites/${siteId()}/env`, { content: env });
       state.database = (
         await client.request("POST", "/databases", {
@@ -445,7 +479,7 @@ export async function applyAction(action, context) {
       const envPath = `/sites/${siteId()}/env`;
       const current = ploiEnvText(await client.request("GET", envPath));
       // Never a replacement built from nothing: that would wipe the .env.
-      if (current === null || !current.trim()) {
+      if (!isParseableDotenv(current)) {
         throw new Error(
           "gq couldn't read the Ploi site's .env, so it didn't change it; check it in Ploi and run gq ploi provision again.",
         );

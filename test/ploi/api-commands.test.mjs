@@ -289,12 +289,11 @@ test("ploi api redacts secret values in a .env it prints, keeping every other li
   assert.equal(
     JSON.parse(result.stdout).content,
     [
-      "WP_HOME='https://admin.example.test'",
+      "WP_HOME=[redacted]",
       "GQ_TELEMETRY_PRIVATE_KEY=[redacted]",
       "DB_PASSWORD=[redacted]",
       "AUTH_SALT=[redacted]",
-      "GQ_TELEMETRY_SITE_ID='fixture'",
-      "",
+      "GQ_TELEMETRY_SITE_ID=[redacted]",
     ].join("\n"),
   );
 });
@@ -319,8 +318,8 @@ test("ploi api masks secret .env values however they're written, and in a refuse
   });
   assert.equal(read.code, 0, read.stderr);
   for (const sentinel of sentinels) assert.ok(!read.stdout.includes(sentinel), sentinel);
-  assert.match(read.stdout, /WP_HOME='https:\/\/admin\.example\.test'/u);
-  assert.match(read.stdout, /GQ_TELEMETRY_SITE_ID='fixture'/u);
+  assert.match(read.stdout, /WP_HOME=\[redacted\]/u);
+  assert.match(read.stdout, /GQ_TELEMETRY_SITE_ID=\[redacted\]/u);
 
   const refused = recordingFetch(() =>
     json(
@@ -419,9 +418,7 @@ test("ploi api prints a .env's values only for non-secret names, whatever surrou
       "WP_HOME='https://admin.example.test'\nGQ_TELEMETRY_SITE_ID='fixture'\nMODE=production\n",
   });
   const printed = JSON.parse(kept.stdout).content;
-  assert.match(printed, /^WP_HOME='https:\/\/admin\.example\.test'$/mu);
-  assert.match(printed, /^GQ_TELEMETRY_SITE_ID='fixture'$/mu);
-  assert.match(printed, /^MODE=\[redacted\]$/mu, "a name not on the list is masked");
+  assert.equal(printed, "WP_HOME=[redacted]\nGQ_TELEMETRY_SITE_ID=[redacted]\nMODE=[redacted]");
 });
 
 test("ploi api never prints the seed, for any text around it (seeded property test)", async () => {
@@ -519,6 +516,60 @@ test("ploi api shows an allowed name's value only when it's one plain value on i
       "WP_HOME='https://admin.example.test'\nGRAPHQL_CORS_ORIGINS=https://a.test,https://b.test\n",
   });
   const printed = JSON.parse(plain.stdout).content;
-  assert.match(printed, /^WP_HOME='https:\/\/admin\.example\.test'$/mu);
-  assert.match(printed, /^GRAPHQL_CORS_ORIGINS=https:\/\/a\.test,https:\/\/b\.test$/mu);
+  assert.equal(printed, "WP_HOME=[redacted]\nGRAPHQL_CORS_ORIGINS=[redacted]");
+});
+
+// --- Round 4: names only -------------------------------------------------------
+
+test("ploi api prints a .env's variable names only, never a value or a line that isn't one", async () => {
+  const fixture = await createFixtureSite();
+  const base64Seed = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ABCDEFG=";
+  const keySeed = "c2VlZC1hcy1hLWtleQ+/c2VlZC1hcy1hLWtleQ==";
+  const result = await printedEnv(fixture, {
+    content: [
+      "WP_HOME='https://admin.example.test'",
+      base64Seed,
+      `${base64Seed}=`,
+      "# a comment",
+      "NOTES.VALUE=dotted",
+      "",
+    ].join("\n"),
+    [keySeed]: "x",
+    [base64Seed]: "y",
+  });
+
+  const printed = JSON.parse(result.stdout);
+  assert.equal(printed.content, "WP_HOME=[redacted]\nNOTES.VALUE=[redacted]");
+  for (const seed of [base64Seed.slice(0, -1), keySeed, "admin.example.test", "dotted"]) {
+    assert.ok(!result.stdout.includes(seed), seed);
+  }
+});
+
+test("ploi api prints only the status of a .env write, and never echoes malformed --data", async () => {
+  const fixture = await createFixtureSite();
+  const seed = "patch-seed-0123456789";
+  const written = await fixture.run(
+    [
+      "ploi",
+      "api",
+      "environment.update-env-from-site",
+      "--data",
+      JSON.stringify({ content: `GQ_TELEMETRY_PRIVATE_KEY=${seed}` }),
+      "--yes",
+    ],
+    { env: PLOI_TOKEN, fetch: recordingFetch(() => ({ message: `saved ${seed}` })) },
+  );
+  assert.equal(written.code, 0, written.stderr);
+  assert.deepEqual(JSON.parse(written.stdout), {
+    operation: "environment.update-env-from-site",
+    status: "updated",
+  });
+
+  const malformed = await fixture.run(
+    ["ploi", "api", "environment.update-env-from-site", "--data", `{"content":"${seed}`, "--yes"],
+    { env: PLOI_TOKEN, fetch: recordingFetch() },
+  );
+  assert.equal(malformed.code, 1);
+  assert.match(malformed.stderr, /--data isn't valid JSON\./u);
+  assert.ok(!malformed.stderr.includes(seed) && !malformed.stdout.includes(seed));
 });

@@ -167,10 +167,15 @@ After [generating or adopting a site](sites.md) and
   the WP-Cron crontab and the Let's Encrypt certificate. `--dry-run` only
   reports the plan and the drift; applying asks first in a terminal and needs
   `--yes` elsewhere. It records a newly found site ID in `gq.ops.json`.
-- It writes the site `.env` from the template only when Ploi answers that the
-  site has none (404). An answer it can't read a `.env` from (empty, or a
-  shape it doesn't know) is a warning, `env-unreadable`, and nothing that
-  would replace the `.env` runs: check it in Ploi, then re-run.
+- It never loses the site `.env`. It writes one from the template only when
+  Ploi answers that the site has none (404). A `.env` it reads is repaired in
+  place: the database steps set `DB_NAME`, `DB_USER` and `DB_PASSWORD` (and
+  generate any salt still a placeholder) and keep every other line, telemetry
+  settings included. Any other answer, empty or not a `.env` (such as
+  "Permission denied"), is the warning `env-unreadable`, and nothing that
+  would write the `.env` runs. Switching from git to custom deployments
+  removes the repository only after reading the `.env` it restores, or after
+  Ploi's 404.
 - The WP-Cron crontab runs WordPress's due scheduled events every minute as
   the site's system user
   ([ADR 0022](https://github.com/Quick-Release/gq-site/blob/main/docs/adr/0022-run-wordpress-scheduled-events-from-a-server-cron.md)):

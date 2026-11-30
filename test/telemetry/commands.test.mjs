@@ -1058,3 +1058,61 @@ test("telemetry ploi sets the off switch as its own line, never inside another v
   assert.ok(registry.ploi.env.includes(notes), "the quoted value is left as it was");
   assert.match(registry.ploi.env, /\nGQ_TELEMETRY_DISABLED='1'\n$/u, "a top-level line is added");
 });
+
+// --- Round 4 ---------------------------------------------------------------------
+
+test("telemetry ploi reads names as the CMS does, dotted ones included, so a line inside their value is never edited", async () => {
+  const fixture = await site();
+  const sigillo = fakeSigillo();
+  const notes = 'NOTES.VALUE="first\nGQ_TELEMETRY_DISABLED=0\nlast"';
+  const registry = fakeRegistry({ ploiEnv: `DB_NAME='fixture'\n${notes}\n` });
+  registry.sites.set("fixture-site/production", { status: "off", publicKey: null });
+
+  const result = await cmsRun(fixture, registry, sigillo)(["telemetry", "ploi", "production"]);
+
+  assert.equal(result.code, 0, result.stderr);
+  assert.ok(registry.ploi.env.includes(notes), "the dotted name's value is left as it was");
+  assert.match(registry.ploi.env, /\nGQ_TELEMETRY_DISABLED='1'\n$/u);
+});
+
+test("telemetry ploi keeps a .env's line endings, bare CR included", async () => {
+  const fixture = await site();
+  const sigillo = fakeSigillo();
+  const registry = fakeRegistry({
+    ploiEnv: "DB_NAME='fixture'\rGQ_TELEMETRY_PRIVATE_KEY='old-seed'\rCUSTOM='kept'\r",
+  });
+  registry.sites.set("fixture-site/production", { status: "active", publicKey: null });
+
+  const result = await cmsRun(fixture, registry, sigillo)(["telemetry", "ploi", "production"]);
+
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(
+    registry.ploi.env,
+    "DB_NAME='fixture'\rGQ_TELEMETRY_PRIVATE_KEY=''\rCUSTOM='kept'\rGQ_TELEMETRY_DISABLED='1'\r",
+  );
+});
+
+test("telemetry refuses a fleet URL that carries credentials", async () => {
+  const fixture = await site();
+  const sigillo = fakeSigillo();
+  sigillo
+    .secrets(PLATFORM.env, PLATFORM.projectId)
+    .set(
+      "GQ_TELEMETRY_REGISTRY_URL",
+      "https://user:pass-0123456789@telemetry-registry.example.test",
+    );
+  const registry = fakeRegistry();
+
+  const result = await fixture.run(["telemetry", "off", "staging"], {
+    fetch: registry.fetch,
+    exec: sigillo,
+  });
+
+  assert.equal(result.code, 1);
+  assert.match(
+    result.stderr,
+    /GQ_TELEMETRY_REGISTRY_URL must be an HTTPS origin, with no path or credentials/u,
+  );
+  assert.ok(!result.stderr.includes("pass-0123456789"));
+  assert.equal(registry.fetch.requests.length, 0);
+});

@@ -1,10 +1,24 @@
 import { envFailure, isEnvPath, ploiErrorDetail } from "./errors.mjs";
 
+import { isParseableDotenv } from "../dotenv-text.mjs";
+
 const apiOrigin = "https://ploi.io";
 
 // The .env text of a `GET /sites/{site}/env` answer, or null when it holds
 // none. Ploi documents { content }; the live API has answered { data }, so
 // both are read, content first.
+// What a `GET /sites/{site}/env` answer (asked with allowNotFound) says:
+// "missing" only for Ploi's 404; "present" only for text that parses as a
+// .env; "unreadable" for anything else (empty, junk such as "Permission
+// denied", a shape gq doesn't know), which nothing may ever be written over.
+export function ploiEnvAnswer(response) {
+  if (response === null) return { status: "missing", text: null };
+  const text = ploiEnvText(response);
+  return isParseableDotenv(text)
+    ? { status: "present", text }
+    : { status: "unreadable", text: null };
+}
+
 export function ploiEnvText(response) {
   for (const value of [response?.content, response?.data, response?.env]) {
     if (typeof value === "string") return value;

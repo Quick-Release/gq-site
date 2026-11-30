@@ -48,8 +48,8 @@ function listOf(names) {
   return names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 }
 
-// The HTTPS origin setting `name` holds; anything with a path is refused, never
-// trimmed.
+// The HTTPS origin setting `name` holds; anything with credentials or a path is
+// refused, never trimmed.
 export function httpsOrigin(name, value) {
   let url;
   try {
@@ -57,8 +57,15 @@ export function httpsOrigin(name, value) {
   } catch {
     url = null;
   }
-  if (url?.protocol !== "https:" || url.pathname !== "/" || url.search || url.hash) {
-    throw new Error(`${name} must be an HTTPS origin, with no path (https://host).`);
+  if (
+    url?.protocol !== "https:" ||
+    url.username ||
+    url.password ||
+    url.pathname !== "/" ||
+    url.search ||
+    url.hash
+  ) {
+    throw new Error(`${name} must be an HTTPS origin, with no path or credentials (https://host).`);
   }
   return url.origin;
 }
