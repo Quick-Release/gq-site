@@ -35,12 +35,15 @@ const CREDENTIAL_WORDS = new Set([
 
 // Registers the values of `env` (a run's environment) whose names are a
 // credential's (PLOI_API_TOKEN, GETQUICK_STOREFRONT_PROXY_SECRET,
-// COMPOSER_AUTH), but configuration named as such. Everything else in it
-// (HOME, PATH) is left alone, so ordinary output isn't masked.
+// COMPOSER_AUTH), but configuration named as such and file paths. Everything
+// else in it (HOME, PATH) is left alone, so ordinary output isn't masked.
 export function registerEnvironmentSecrets(env) {
   for (const [name, value] of Object.entries(env ?? {})) {
     const words = name.toLowerCase().split(/[^a-z0-9]+/u);
-    if (!isPublicSettingName(name) && words.some((word) => CREDENTIAL_WORDS.has(word))) {
+    // A path (SSH_AUTH_SOCK, *_CREDENTIALS files) names where a credential
+    // is, and is printed in ordinary output; it is never one itself.
+    const path = typeof value === "string" && /^[/~]/u.test(value.trim());
+    if (!path && !isPublicSettingName(name) && words.some((word) => CREDENTIAL_WORDS.has(word))) {
       registerSecret(value);
     }
   }

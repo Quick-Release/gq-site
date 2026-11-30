@@ -103,3 +103,16 @@ test("a run's credentials from its environment are registered, and nothing else 
     );
   });
 });
+
+test("a credential-named variable holding a path (SSH_AUTH_SOCK) isn't registered", async () => {
+  await withSecretScope(async () => {
+    registerEnvironmentSecrets({
+      SSH_AUTH_SOCK: "/run/user/1000/gcr/ssh-agent",
+      GOOGLE_APPLICATION_CREDENTIALS: "~/keys/service-account.json",
+    });
+    assert.equal(
+      redactKnownSecrets("/run/user/1000/gcr/ssh-agent ~/keys/service-account.json"),
+      "/run/user/1000/gcr/ssh-agent ~/keys/service-account.json",
+    );
+  });
+});
