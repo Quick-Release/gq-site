@@ -154,7 +154,9 @@ confirms the new revision. `gq wp` is break-glass WP-CLI through a Ploi
 one-off script, from an allowlist, with a `gq db backup` before any write. See
 [Agent access to production CMS content](../guides/cms-content.md).
 `gq telemetry` gives the Site its Plugin telemetry credential for staging or
-production (never local or dev), rotates, revokes or delivers it to the CMS,
+production (never local or dev), rotates or revokes it, gives the CMS what
+gq-config's collector reads (the key, the Site ID, the receiver's origin and
+the Site's off switch),
 switches the stage off or on in `gq-telemetry`'s Site registry, and checks the
 registry against Sigillo. See
 [Plugin telemetry credential](../guides/plugin-telemetry.md).

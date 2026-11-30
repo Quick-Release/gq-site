@@ -206,7 +206,8 @@ async function runStatus({ context, parsed, env, exec, fetch, io, stage }) {
 
 // Gives the Ploi site's CMS what gq-config's collector needs for the stage,
 // as lines of its .env, leaving every other line as it is: the credential,
-// read from the stage's Sigillo environment, the Site ID, the receiver's
+// read from the stage's Sigillo environment once the registry holds its key
+// for the stage, the Site ID, the receiver's
 // origin from GQ Platform `ops`, and the Site's own off switch, mirroring the
 // stage's status in the registry (set while it is off, cleared once it is on
 // again). The next CMS release copies the .env into the CMS. Never takes the
@@ -238,7 +239,19 @@ async function runPloi({ context, parsed, env, exec, fetch, io, interactive, sta
   }
   const receiver = await readFleetSettings({ context, env, exec }, [RECEIVER_URL]);
   const registry = await connectRegistry({ context, env, exec, fetch }, siteId);
-  const switchedOff = (await registry.read(stage))?.status === "off";
+  const record = await existingRecord(registry, siteId, stage);
+  const kept = credential[TELEMETRY_KEY_ID];
+  if (!record.key_id) {
+    throw new Error(
+      `Sigillo ${secrets.name} keeps key ${kept}, but ${siteId} ${stage} has none registered: run gq telemetry provision ${stage}.`,
+    );
+  }
+  if (record.key_id !== kept) {
+    throw new Error(
+      `Sigillo ${secrets.name} keeps key ${kept}, not the registered ${record.key_id}: run gq telemetry rotate ${stage}.`,
+    );
+  }
+  const switchedOff = record.status === "off";
 
   const ui = createReporter(io, interactive);
   ui.intro(`Ploi .env · Plugin telemetry ${siteId} ${stage}`);
@@ -248,11 +261,10 @@ async function runPloi({ context, parsed, env, exec, fetch, io, interactive, sta
   if (typeof current !== "string" || !current.trim()) {
     throw new Error("The Ploi site has no .env yet; run gq ploi provision first.");
   }
-  const offSwitch = switchedOff
-    ? { [TELEMETRY_DISABLED]: "1" }
-    : parseDotenv(current)[TELEMETRY_DISABLED]
-      ? { [TELEMETRY_DISABLED]: "" }
-      : {};
+  // Set while off; emptied once on again; never added to a stage that's on.
+  let offSwitch = {};
+  if (switchedOff) offSwitch = { [TELEMETRY_DISABLED]: "1" };
+  else if (parseDotenv(current)[TELEMETRY_DISABLED]) offSwitch = { [TELEMETRY_DISABLED]: "" };
   const { output, changed } = applyEnv(current, {
     ...credential,
     [TELEMETRY_SITE_ID]: siteId,

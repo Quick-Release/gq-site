@@ -633,3 +633,57 @@ test("telemetry ploi names a receiver URL GQ Platform ops lacks, and changes not
   assert.match(result.stderr, /GQ_TELEMETRY_RECEIVER_URL couldn't be read from GQ Platform ops/u);
   assert.equal(registry.ploi.env, PLOI_ENV);
 });
+
+test("telemetry ploi delivers only the key the registry holds for the stage", async () => {
+  const fixture = await site();
+  const sigillo = fakeSigillo();
+  const registry = fakeRegistry({ ploiEnv: PLOI_ENV });
+  const run = (argv) =>
+    fixture.run(argv, {
+      env: { PLOI_API_TOKEN: "ploi-secret" },
+      fetch: registry.fetch,
+      exec: sigillo,
+    });
+  assert.equal((await run(["telemetry", "provision", "production"])).code, 0);
+  assert.equal((await run(["telemetry", "revoke", "production"])).code, 0);
+
+  const revoked = await run(["telemetry", "ploi", "production"]);
+  assert.equal(revoked.code, 1);
+  assert.match(
+    revoked.stderr,
+    /Sigillo prod keeps key [0-9a-f]{64}, but fixture-site production has none registered: run gq telemetry provision production/u,
+  );
+  assert.equal(registry.ploi.env, PLOI_ENV);
+
+  assert.equal((await run(["telemetry", "provision", "production"])).code, 0);
+  sigillo.secrets("prod").set(KEY_ID, "0".repeat(64));
+  const stale = await run(["telemetry", "ploi", "production"]);
+  assert.equal(stale.code, 1);
+  assert.match(
+    stale.stderr,
+    /Sigillo prod keeps key 0{64}, not the registered [0-9a-f]{64}: run gq telemetry rotate production/u,
+  );
+  assert.equal(registry.ploi.env, PLOI_ENV);
+});
+
+test("telemetry ploi refuses a receiver URL that isn't a bare HTTPS origin", async () => {
+  const fixture = await site();
+  const sigillo = fakeSigillo();
+  const registry = fakeRegistry({ ploiEnv: PLOI_ENV });
+  const run = (argv) =>
+    fixture.run(argv, {
+      env: { PLOI_API_TOKEN: "ploi-secret" },
+      fetch: registry.fetch,
+      exec: sigillo,
+    });
+  assert.equal((await run(["telemetry", "provision", "staging"])).code, 0);
+  sigillo
+    .secrets(PLATFORM.env, PLATFORM.projectId)
+    .set("GQ_TELEMETRY_RECEIVER_URL", `${RECEIVER_URL}/v1/snapshots`);
+
+  const result = await run(["telemetry", "ploi", "staging"]);
+
+  assert.equal(result.code, 1);
+  assert.match(result.stderr, /GQ_TELEMETRY_RECEIVER_URL must be an HTTPS origin, with no path/u);
+  assert.equal(registry.ploi.env, PLOI_ENV);
+});

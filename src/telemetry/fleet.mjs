@@ -41,7 +41,8 @@ export async function readFleetSettings({ context, env, exec }, names) {
   return settings;
 }
 
-// The origin of the HTTPS URL setting `name` holds.
+// The HTTPS origin setting `name` holds; anything with a path is refused, never
+// trimmed.
 export function httpsOrigin(name, value) {
   let url;
   try {
@@ -49,6 +50,8 @@ export function httpsOrigin(name, value) {
   } catch {
     url = null;
   }
-  if (url?.protocol !== "https:") throw new Error(`${name} must be an HTTPS URL.`);
+  if (url?.protocol !== "https:" || url.pathname !== "/" || url.search || url.hash) {
+    throw new Error(`${name} must be an HTTPS origin, with no path (https://host).`);
+  }
   return url.origin;
 }

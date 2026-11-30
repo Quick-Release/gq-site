@@ -36,7 +36,7 @@ The Site ID is the Site's `gq.ops.json` `project`.
 | Where                                                 | What                                                                                                                                           |
 | ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
 | The Site's Sigillo environment named after the stage  | `GQ_TELEMETRY_PRIVATE_KEY` (the 32-byte private key seed, standard base64) and `GQ_TELEMETRY_KEY_ID` (lowercase hex SHA-256 of the public key) |
-| The Ploi site's `.env`, then the CMS, after a release | the same two lines, where gq-config's collector reads them (see [Deliver it to the CMS](#deliver-it-to-the-cms))                               |
+| The Ploi site's `.env`, then the CMS, after a release | the same two lines, beside the collector's other settings (see [Deliver it to the CMS](#deliver-it-to-the-cms))                                |
 | `gq-telemetry`'s Site registry                        | the public key, for the Site ID and stage                                                                                                      |
 
 The stage's Sigillo environment is the one `gq.ops.json`
@@ -80,6 +80,8 @@ Ploi site's `.env`, leaving every other line as it is:
 | `GQ_TELEMETRY_URL`         | the receiver's origin, `GQ_TELEMETRY_RECEIVER_URL` from GQ Platform `ops`                    |
 | `GQ_TELEMETRY_DISABLED`    | `1` while the stage is switched off in the registry, emptied once it's on again; else absent |
 
+`ploi` refuses, changing nothing, unless the key ID in Sigillo is the one the
+registry holds for the stage, so it never delivers a revoked or stale key.
 The collector takes the stage from WordPress's environment type. The names
 are defined once, in `src/telemetry/credential.mjs`. The next CMS release
 copies the `.env` into the CMS. It needs the Ploi
