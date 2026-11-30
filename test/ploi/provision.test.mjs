@@ -49,12 +49,15 @@ function fakeClient(fixture) {
     async list(path) {
       return fixture.lists[path] ?? [];
     },
-    async request(method, path, body) {
+    async request(method, path, body, { allowNotFound = false } = {}) {
       if (method !== "GET") {
         writes.push({ method, path, body });
         return fixture.responses?.[`${method} ${path}`] ?? { data: {} };
       }
-      return fixture.gets[path] ?? {};
+      // A path the fixture doesn't hold is Ploi's 404, which the client turns
+      // into null when the caller allows it.
+      if (!(path in fixture.gets)) return allowNotFound ? null : {};
+      return fixture.gets[path];
     },
   };
 }
@@ -337,4 +340,31 @@ test("adds the WP-Cron crontab as the site's user, every minute", async () => {
   assert.equal(step.kind, "create");
   await applyAction(step, { client, config, state });
   assert.deepEqual(client.writes, [{ method: "POST", path: "/crontabs", body: WP_CRON_CRONTAB }]);
+});
+
+test("never rewrites a .env Ploi answered without one: only a 404 means it's missing", async () => {
+  for (const answer of [{}, { content: "" }, { content: "  \n" }, { data: null }]) {
+    const fixture = provisionedFixture();
+    fixture.gets["/sites/10/env"] = answer;
+    const state = await inspect(fakeClient(fixture), config, resolvesToServer);
+    const plan = planActions(config, state);
+    assert.equal(
+      plan.find((item) => item.id === "database-credentials"),
+      undefined,
+      JSON.stringify(answer),
+    );
+    assert.equal(
+      plan.find((item) => item.id === "database"),
+      undefined,
+    );
+    const unreadable = plan.find((item) => item.id === "env-unreadable");
+    assert.equal(unreadable?.kind, "warn", JSON.stringify(answer));
+    assert.match(unreadable.title, /couldn't read the site \.env/u);
+  }
+
+  // Ploi's 404: the site has no .env yet, so it is written from the template.
+  const missing = provisionedFixture();
+  delete missing.gets["/sites/10/env"];
+  const plan = planActions(config, await inspect(fakeClient(missing), config, resolvesToServer));
+  assert.equal(plan.find((item) => item.id === "database-credentials").kind, "update");
 });

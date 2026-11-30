@@ -344,7 +344,7 @@ test("ploi api masks secret .env values however they're written, and in a refuse
   );
   assert.equal(write.code, 1);
   assert.ok(!write.stderr.includes("error-sentinel") && !write.stdout.includes("error-sentinel"));
-  assert.match(write.stderr, /GQ_TELEMETRY_PRIVATE_KEY=\[redacted\]/u);
+  assert.match(write.stderr, /HTTP 422/u);
 });
 
 test("ploi api masks each secret .env value even right after an empty or odd line", async () => {
@@ -383,5 +383,101 @@ test("ploi api masks each secret .env value even right after an empty or odd lin
 
   assert.equal(result.code, 0, result.stderr);
   for (const sentinel of sentinels) assert.ok(!result.stdout.includes(sentinel), sentinel);
-  assert.match(result.stdout, /EMPTY=\\nGQ_TELEMETRY_PRIVATE_KEY=\[redacted\]/u);
+  assert.match(result.stdout, /EMPTY=\[redacted\]\\nGQ_TELEMETRY_PRIVATE_KEY=\[redacted\]/u);
+});
+
+// --- Default-deny .env output (re-review #204) ---------------------------------
+
+async function printedEnv(fixture, answer) {
+  const result = await fixture.run(["ploi", "api", "environment.get-env-from-site"], {
+    env: PLOI_TOKEN,
+    fetch: recordingFetch(() => answer),
+  });
+  assert.equal(result.code, 0, result.stderr);
+  return result;
+}
+
+test("ploi api prints a .env's values only for non-secret names, whatever surrounds the seed", async () => {
+  const fixture = await createFixtureSite();
+  const repros = [
+    "MODE=production; GQ_TELEMETRY_PRIVATE_KEY=seed-one-0123456789",
+    "EMPTY=\u2028GQ_TELEMETRY_PRIVATE_KEY=seed-two-0123456789",
+    'GQ_TELEMETRY_PRIVATE_KEY="seed-three-0123456789"',
+    'NOTES="a\nGQ_TELEMETRY_PRIVATE_KEY=seed-four-0123456789\nb"',
+    "WP_HOME='https://admin.example.test'\r\nGQ_TELEMETRY_PRIVATE_KEY=seed-five-0123456789\r\n",
+  ];
+  for (const content of repros) {
+    const seed = /seed-[a-z]+-0123456789/u.exec(content)[0];
+    for (const answer of [{ content }, { content: JSON.stringify(content) }, { data: content }]) {
+      const result = await printedEnv(fixture, answer);
+      assert.ok(!result.stdout.includes(seed), `${JSON.stringify(answer)} printed the seed`);
+    }
+  }
+
+  const kept = await printedEnv(fixture, {
+    content:
+      "WP_HOME='https://admin.example.test'\nGQ_TELEMETRY_SITE_ID='fixture'\nMODE=production\n",
+  });
+  const printed = JSON.parse(kept.stdout).content;
+  assert.match(printed, /^WP_HOME='https:\/\/admin\.example\.test'$/mu);
+  assert.match(printed, /^GQ_TELEMETRY_SITE_ID='fixture'$/mu);
+  assert.match(printed, /^MODE=\[redacted\]$/mu, "a name not on the list is masked");
+});
+
+test("ploi api never prints the seed, for any text around it (seeded property test)", async () => {
+  const fixture = await createFixtureSite();
+  const seed = "SENTINELseedSENTINEL0123456789abcdef";
+  // A small deterministic PRNG, so a failure reproduces.
+  let state = 20261130;
+  const random = (n) => {
+    state = (state * 1103515245 + 12345) % 2147483648;
+    return state % n;
+  };
+  const pieces = [
+    ..."=;:,()'\"`\\ \t\r\n\u2028\u2029\u00a0\u3000#$",
+    "export ",
+    "MODE",
+    "EMPTY",
+    "X_1",
+    "value",
+    "\\n",
+  ];
+  const noise = () =>
+    Array.from({ length: random(12) }, () => pieces[random(pieces.length)]).join("");
+  const forms = [
+    (s) => `GQ_TELEMETRY_PRIVATE_KEY=${s}`,
+    (s) => `export GQ_TELEMETRY_PRIVATE_KEY = '${s}'`,
+    (s) => `GQ_TELEMETRY_PRIVATE_KEY="${s}"`,
+    (s) => `NOTES="${s}"`,
+    (s) => s,
+  ];
+  for (let run = 0; run < 300; run += 1) {
+    const content = `${noise()}${forms[random(forms.length)](seed)}${noise()}`;
+    const answer = random(3) === 0 ? { content: JSON.stringify(content) } : { content };
+    const result = await printedEnv(fixture, answer);
+    assert.ok(
+      !result.stdout.includes(seed) && !result.stderr.includes(seed),
+      `printed the seed for ${JSON.stringify(content)}`,
+    );
+  }
+});
+
+test("ploi api never prints Ploi's answer to a .env write, only its status", async () => {
+  const fixture = await createFixtureSite();
+  const seed = "seed-in-a-422-0123456789";
+  const refused = recordingFetch(() =>
+    json(
+      { message: `MODE=production; GQ_TELEMETRY_PRIVATE_KEY=${seed}`, errors: { content: [seed] } },
+      422,
+    ),
+  );
+
+  const result = await fixture.run(
+    ["ploi", "api", "environment.update-env-from-site", "--data", '{"content":"X=1"}', "--yes"],
+    { env: PLOI_TOKEN, fetch: refused },
+  );
+
+  assert.equal(result.code, 1);
+  assert.ok(!result.stderr.includes(seed) && !result.stdout.includes(seed));
+  assert.match(result.stderr, /HTTP 422/u);
 });

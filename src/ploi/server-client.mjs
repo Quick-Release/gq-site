@@ -1,4 +1,4 @@
-import { ploiErrorDetail } from "./errors.mjs";
+import { envFailure, isEnvPath, ploiErrorDetail } from "./errors.mjs";
 
 const apiOrigin = "https://ploi.io";
 
@@ -40,6 +40,11 @@ export function createPloiServerClient({ token, serverId, fetch }) {
       data = {};
     }
     if (!response.ok) {
+      if (isEnvPath(path)) {
+        throw Object.assign(new Error(envFailure(method, response.status)), {
+          status: response.status,
+        });
+      }
       const detail = ploiErrorDetail(data);
       throw Object.assign(
         new Error(

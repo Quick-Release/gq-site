@@ -145,6 +145,9 @@ export async function inspect(client, config, resolveHost) {
     state.site = site.data ?? state.site;
     state.repository = repository?.data?.repository ?? null;
     state.env = ploiEnvText(env);
+    // Only Ploi's 404 says the .env is missing. An answer without a readable
+    // .env (empty, or a shape gq doesn't know) is never taken for one.
+    state.envStatus = env === null ? "missing" : state.env?.trim() ? "present" : "unreadable";
     state.envReady = isEnvReady(state.env, config.database);
     state.deployScript = deployScript.deploy_script ?? "";
     state.certificate =
@@ -205,7 +208,15 @@ export function planActions(config, state) {
     add("update", "deployments", `switch from git (${linked}) to ${custom}, keeping the site .env`);
   } else add("create", "deployments", custom);
 
-  if (!state.database) {
+  if (site && state.envStatus === "unreadable") {
+    // Both database steps write the .env from the template: never over a
+    // .env gq couldn't read, which would drop every setting it holds.
+    add(
+      "warn",
+      "env-unreadable",
+      "Ploi answered, but gq couldn't read the site .env (empty, or an answer it doesn't know), so it won't replace it: check the .env in Ploi, then re-run",
+    );
+  } else if (!state.database) {
     add(
       "create",
       "database",

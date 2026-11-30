@@ -1043,3 +1043,18 @@ test("telemetry ploi empties every assignment of the credential: exported, space
   assert.match(registry.ploi.env, /^DB_NAME='fixture'$/mu);
   assert.match(registry.ploi.env, /^GQ_TELEMETRY_DISABLED='1'$/mu);
 });
+
+test("telemetry ploi sets the off switch as its own line, never inside another value's quoted lines", async () => {
+  const fixture = await site();
+  const sigillo = fakeSigillo();
+  const notes =
+    'NOTES="first line\nGQ_TELEMETRY_DISABLED=0\nGQ_TELEMETRY_PRIVATE_KEY=inside\nlast line"';
+  const registry = fakeRegistry({ ploiEnv: `DB_NAME='fixture'\n${notes}\n` });
+  registry.sites.set("fixture-site/production", { status: "off", publicKey: null });
+
+  const result = await cmsRun(fixture, registry, sigillo)(["telemetry", "ploi", "production"]);
+
+  assert.equal(result.code, 0, result.stderr);
+  assert.ok(registry.ploi.env.includes(notes), "the quoted value is left as it was");
+  assert.match(registry.ploi.env, /\nGQ_TELEMETRY_DISABLED='1'\n$/u, "a top-level line is added");
+});

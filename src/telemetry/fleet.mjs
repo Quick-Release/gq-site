@@ -5,6 +5,7 @@
 // own login, by the fleet registry credentials' precedence (gq-platform
 // ADR 0013, sigillo/registry-credentials.mjs).
 
+import { isPublicSettingName, registerSecret } from "../cli/secret-output.mjs";
 import { PLATFORM_LOCATION, PLATFORM_NAME } from "../sigillo/platform.mjs";
 import { readPlatformValues } from "../sigillo/registry-credentials.mjs";
 
@@ -32,6 +33,9 @@ export async function readFleetSettings({ context, env, exec, io }, names) {
       `${names.join(", ")} ${many ? "are" : "is"} missing: gq reads ${many ? "them" : "it"} from ` +
         `${PLATFORM_LOCATION}${many ? ", all together" : ""}, and ${platform.problem}.`,
     );
+  }
+  for (const [name, value] of Object.entries(copy)) {
+    if (!isPublicSettingName(name)) registerSecret(value);
   }
   io.err(
     `gq: using this Site's own ${listOf(names)} instead of the fleet's in ${PLATFORM_NAME}: ` +

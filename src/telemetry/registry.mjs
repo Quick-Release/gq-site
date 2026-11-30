@@ -12,6 +12,18 @@ const REGISTRY_CLIENT_ID = "GQ_TELEMETRY_REGISTRY_CLIENT_ID";
 const REGISTRY_CLIENT_SECRET = "GQ_TELEMETRY_REGISTRY_CLIENT_SECRET";
 const SETTINGS = [REGISTRY_URL, REGISTRY_CLIENT_ID, REGISTRY_CLIENT_SECRET];
 
+// gq-telemetry docs/site-registry.md's error codes.
+const CONTRACT_ERRORS = new Set([
+  "invalid_site_id",
+  "invalid_stage",
+  "invalid_public_key",
+  "invalid_status",
+  "malformed_request",
+  "access_denied",
+  "unknown_site",
+  "key_already_used",
+]);
+
 // A client for one Site's records: `read`, `registerKey`, `revokeKey` and
 // `setStatus`, each for one stage, each resolving to the registry's Site
 // record ({ site_id, stage, status, key_id, updated_at }). `read` resolves to
@@ -48,7 +60,8 @@ export async function connectRegistry({ context, env, exec, fetch, io }, siteId)
     const payload = await response.json().catch(() => ({}));
     if (allowUnknown && response.status === 404 && payload.error === "unknown_site") return null;
     if (!response.ok) {
-      const code = typeof payload.error === "string" ? `: ${payload.error}` : "";
+      // Only the contract's own error codes are shown, never other text.
+      const code = CONTRACT_ERRORS.has(payload.error) ? `: ${payload.error}` : "";
       throw new Error(
         `The telemetry registry refused ${method} ${path} (${response.status}${code}).`,
       );

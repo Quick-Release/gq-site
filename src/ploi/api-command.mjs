@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { printValue } from "../cli/output.mjs";
+import { maskDotenv } from "../dotenv-text.mjs";
 import { redactSecrets } from "../cli/redact.mjs";
 import { createPloiClient } from "./api-client.mjs";
 import { ploiCatalog } from "./api-endpoints.mjs";
@@ -112,7 +113,7 @@ export async function runPloiApiCommand({ context, parsed, fetch, io, interactiv
         operation: endpoint.id,
         method: request.method,
         url: request.url,
-        body: request.body,
+        body: maskEnvironment(endpoint, request.body),
       }),
       { json: true },
     );
@@ -147,7 +148,46 @@ export async function runPloiApiCommand({ context, parsed, fetch, io, interactiv
       }),
     interactive,
   );
-  printValue(io, redactSecrets(result), { json: true });
+  printValue(io, redactSecrets(maskEnvironment(endpoint, result)), { json: true });
+}
+
+// A Site's .env, in an `environment.*` operation's response or request, is
+// printed default-deny: values only for names on dotenv-text.mjs's list,
+// every other value [redacted]. A .env JSON-encoded inside the field is
+// decoded first.
+const ENV_FIELDS = new Set(["content", "data", "env"]);
+
+function maskEnvironment(endpoint, value) {
+  if (!endpoint.id.startsWith("environment.")) return value;
+  const mask = (entry, inEnvField) => {
+    if (typeof entry === "string") return inEnvField ? maskDotenv(decodeJsonString(entry)) : entry;
+    if (Array.isArray(entry)) return entry.map((item) => mask(item, inEnvField));
+    if (entry && typeof entry === "object") {
+      return Object.fromEntries(
+        Object.entries(entry).map(([name, item]) => [
+          name,
+          mask(item, inEnvField || ENV_FIELDS.has(name)),
+        ]),
+      );
+    }
+    return entry;
+  };
+  return mask(value, typeof value === "string");
+}
+
+// A string JSON-encoded (perhaps more than once) as a string, decoded.
+function decodeJsonString(text) {
+  let current = text;
+  for (let depth = 0; depth < 3 && current.trim().startsWith('"'); depth += 1) {
+    try {
+      const decoded = JSON.parse(current);
+      if (typeof decoded !== "string") break;
+      current = decoded;
+    } catch {
+      break;
+    }
+  }
+  return current;
 }
 
 async function readBody(parsed, context) {

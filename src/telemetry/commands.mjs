@@ -18,6 +18,7 @@
 //   gq telemetry ploi production [--dry-run]
 
 import { printValue } from "../cli/output.mjs";
+import { registerSecret } from "../cli/secret-output.mjs";
 import { createReporter } from "../cli/reporter.mjs";
 import { applyEnv, hasAssignment } from "../dotenv-text.mjs";
 import { createPloiServerClient, ploiEnvText } from "../ploi/server-client.mjs";
@@ -109,6 +110,7 @@ function runIssue(action) {
     }
 
     const credential = generateCredential();
+    registerSecret(credential.privateKey);
     // Sigillo's stderr may repeat the value it was given, so only its exit code
     // leaves the catch: the error itself is dropped, never kept as a cause.
     let failedExit;

@@ -46,15 +46,15 @@ export function redactText(text) {
   );
 }
 
-// `NAME=value` assignments (a .env's lines, or one quoted in an error) whose
-// name is a secret's: the value is masked, the name kept. Matched in any case,
-// `export`ed, with any whitespace around `=` but a line break (so an empty
-// `NAME=` never swallows the next line's name). A value in matching single or
-// double quotes is masked whole, even over several lines (a PEM key); any
-// other value is masked to the end of its line, so no `)`, `,`, `;`, escape or
-// unclosed quote can end it early.
+// `NAME=value` assignments in free text whose name is a secret's: the value
+// is masked, the name kept. Best-effort only, a last layer for provider text:
+// it never consumes past a value's end (horizontal space around `=`; an
+// unquoted value ends at whitespace, `;`, `,` or `)`), so one assignment can't
+// swallow the next. A Site's .env is printed default-deny instead
+// (dotenv-text.mjs maskDotenv), and known secret values are replaced in all
+// output (secret-output.mjs).
 const ASSIGNMENT =
-  /(^|[\s;:(,])((?:export[^\S\r\n]+)?)([A-Za-z_][A-Za-z0-9_]*)([^\S\r\n]*=[^\S\r\n]*)("(?:[^"\\]|\\.)*"|'[^']*'|[^\r\n]*)/gu;
+  /(^|[\s;:(,])((?:export[ \t]+)?)([A-Za-z_][A-Za-z0-9_]*)([ \t]*=[ \t]*)("(?:[^"\\]|\\.)*"|'[^']*'|[^\s'",;)]*)/gu;
 
 function redactDotenvValues(text) {
   return text.replace(ASSIGNMENT, (match, before, exported, name, equals) =>
