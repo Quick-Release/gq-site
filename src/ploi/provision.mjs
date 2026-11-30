@@ -127,11 +127,25 @@ function generatedSalt() {
   return salt;
 }
 
-// The .env a database step writes: the existing one repaired when Ploi gave a
-// readable one, else (Ploi's 404) the template rendered.
-function databaseEnv(config, state, password) {
+// The .env a database step writes: the existing one repaired when Ploi gives
+// a readable one, else, after Ploi's 404 only, the template rendered. A step
+// on a site this run made reads the .env first, as inspect() would have; an
+// answer that isn't a .env stops it before anything is written.
+async function databaseEnv(config, state, password, { client, siteId }) {
+  if (state.envStatus === undefined) {
+    const answer = ploiEnvAnswer(
+      await client.request("GET", `/sites/${siteId}/env`, undefined, { allowNotFound: true }),
+    );
+    state.env = answer.text;
+    state.envStatus = answer.status;
+  }
   if (state.envStatus === "present" && typeof state.env === "string") {
     return repairEnv(state.env, { database: config.database, password });
+  }
+  if (state.envStatus !== "missing") {
+    throw new Error(
+      "gq couldn't read the site .env (Ploi's answer isn't one), so it didn't write one: check the .env in Ploi, then re-run.",
+    );
   }
   return renderEnv(config.envTemplate, {
     database: config.database,
@@ -425,7 +439,9 @@ export async function applyAction(action, context) {
       } finally {
         // Runs even if the switch failed half-way: never leave the site
         // without its .env.
-        if (env !== null && (await readEnv()).text !== env) {
+        // Restored unless Ploi still holds it; a read that fails restores too.
+        const after = env === null ? null : await readEnv().catch(() => null);
+        if (env !== null && after?.text !== env) {
           await client.request("PATCH", envPath, { content: env });
         }
       }
@@ -434,7 +450,7 @@ export async function applyAction(action, context) {
     case "database-credentials": {
       const password = randomBytes(24).toString("base64url");
       registerSecret(password);
-      const env = databaseEnv(config, state, password);
+      const env = await databaseEnv(config, state, password, { client, siteId: siteId() });
       const usersPath = `/databases/${state.database.id}/users`;
       const findUser = async () =>
         ((await client.request("GET", usersPath)).data ?? []).find(
@@ -462,7 +478,7 @@ export async function applyAction(action, context) {
       // password.
       const password = randomBytes(24).toString("base64url");
       registerSecret(password);
-      const env = databaseEnv(config, state, password);
+      const env = await databaseEnv(config, state, password, { client, siteId: siteId() });
       await client.request("PATCH", `/sites/${siteId()}/env`, { content: env });
       state.database = (
         await client.request("POST", "/databases", {

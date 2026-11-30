@@ -113,7 +113,14 @@ function pendingPrefixLength(text) {
 // once.
 export function redactingStream(stream) {
   let pending = "";
-  const emit = (text, rest) => (text ? stream.write(redactKnownSecrets(text), ...rest) : true);
+  const emit = (text, rest) => {
+    if (text) return stream.write(redactKnownSecrets(text), ...rest);
+    // All of it held back: the write still completes, as far as its caller
+    // can tell.
+    const callback = rest.findLast((argument) => typeof argument === "function");
+    if (callback) queueMicrotask(() => callback());
+    return true;
+  };
   return new Proxy(stream, {
     get(target, property) {
       if (property === "flushRedacted") {

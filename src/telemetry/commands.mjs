@@ -20,8 +20,8 @@
 import { printValue } from "../cli/output.mjs";
 import { registerSecret } from "../cli/secret-output.mjs";
 import { createReporter } from "../cli/reporter.mjs";
-import { applyEnv, hasAssignment } from "../dotenv-text.mjs";
-import { createPloiServerClient, ploiEnvText } from "../ploi/server-client.mjs";
+import { applyEnv, hasAssignment, isParseableDotenv } from "../dotenv-text.mjs";
+import { createPloiServerClient, ploiEnvText, UNREADABLE_ENV } from "../ploi/server-client.mjs";
 import { sigilloSecrets } from "../sigillo/client.mjs";
 import {
   generateCredential,
@@ -282,9 +282,11 @@ async function runPloi({ context, parsed, env, exec, fetch, io, interactive, sta
   ui.intro(`Ploi .env · Plugin telemetry ${siteId} ${stage}`);
   const envPath = `/sites/${ops.ploi.siteId}/env`;
   const current = ploiEnvText(await client.request("GET", envPath));
-  if (current === null || !current.trim()) {
+  if (typeof current !== "string" || !current.trim()) {
     throw new Error("The Ploi site has no .env yet; run gq ploi provision first.");
   }
+  // Never written over: text that isn't a .env (an error, "Permission denied").
+  if (!isParseableDotenv(current)) throw new Error(UNREADABLE_ENV);
   const lines = clearing
     ? {
         ...emptied(current, [TELEMETRY_PRIVATE_KEY, TELEMETRY_KEY_ID]),

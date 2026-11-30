@@ -1116,3 +1116,16 @@ test("telemetry refuses a fleet URL that carries credentials", async () => {
   assert.ok(!result.stderr.includes("pass-0123456789"));
   assert.equal(registry.fetch.requests.length, 0);
 });
+
+test("telemetry ploi never writes over an answer that isn't a .env", async () => {
+  const fixture = await site();
+  const sigillo = fakeSigillo();
+  for (const junk of ["Permission denied", "Error=Permission denied"]) {
+    const registry = fakeRegistry({ ploiEnv: junk });
+    registry.sites.set("fixture-site/production", { status: "off", publicKey: null });
+    const result = await cmsRun(fixture, registry, sigillo)(["telemetry", "ploi", "production"]);
+    assert.equal(result.code, 1, junk);
+    assert.match(result.stderr, /couldn't read the Ploi site's \.env/u);
+    assert.ok(!registry.fetch.requests.some(({ method }) => method === "PATCH"), junk);
+  }
+});

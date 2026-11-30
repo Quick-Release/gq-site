@@ -573,3 +573,24 @@ test("ploi api prints only the status of a .env write, and never echoes malforme
   assert.match(malformed.stderr, /--data isn't valid JSON\./u);
   assert.ok(!malformed.stderr.includes(seed) && !malformed.stdout.includes(seed));
 });
+
+test("ploi api never prints a name that could be a secret, nor a number value", async () => {
+  const fixture = await createFixtureSite();
+  const jwt = "eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJzaXRlIn0.Q2xpZW50U2VjcmV0X3NpZ25hdHVyZQ";
+  const hex = "a3f9c2e17b4d8e60";
+  const upper = "QUJDREVGR0hJSks";
+  const underscored = "QUJD_REVGR0hJSktMTU5PUFFSU1RVVldYWVo";
+  const result = await printedEnv(fixture, {
+    content: [`${jwt}=`, `${hex}=`, `${upper}=`, `${underscored}abc=`, "WP_HOME=x", "DEBUG=1"].join(
+      "\n",
+    ),
+    [jwt]: "x",
+    count: 1234567890123,
+  });
+  for (const secret of [jwt, hex, upper, underscored, "1234567890"]) {
+    assert.ok(!result.stdout.includes(secret), secret);
+  }
+  const printed = JSON.parse(result.stdout);
+  assert.equal(printed.content, "WP_HOME=[redacted]\nDEBUG=[redacted]");
+  assert.equal(printed.count, "[redacted]");
+});

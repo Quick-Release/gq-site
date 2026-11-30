@@ -13,10 +13,10 @@
 //
 //   gq ploi fonts [--dry-run]
 
-import { applyEnv } from "../dotenv-text.mjs";
+import { applyEnv, isParseableDotenv } from "../dotenv-text.mjs";
 import { createReporter } from "../cli/reporter.mjs";
 import { sigilloProjectSecrets } from "../sigillo/client.mjs";
-import { createPloiServerClient, ploiEnvText } from "./server-client.mjs";
+import { createPloiServerClient, ploiEnvText, UNREADABLE_ENV } from "./server-client.mjs";
 
 export const GOOGLE_FONTS_KEY = "GETQUICK_GOOGLE_FONTS_API_KEY";
 
@@ -67,6 +67,8 @@ export async function runFonts({ context, parsed, env, exec, fetch, io, interact
   if (typeof current !== "string" || !current.trim()) {
     throw new Error("The Ploi site has no .env yet; run gq ploi provision first.");
   }
+  // Never written over: text that isn't a .env (an error, "Permission denied").
+  if (!isParseableDotenv(current)) throw new Error(UNREADABLE_ENV);
 
   const { output, changed } = applyEnv(current, { [GOOGLE_FONTS_KEY]: key });
   if (changed.length === 0) {

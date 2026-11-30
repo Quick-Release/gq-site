@@ -130,3 +130,16 @@ test("a secret split across two writes never reaches the stream, and output with
     assert.equal(out.text(), "Run it? before [redacted] after\n");
   });
 });
+
+test("a write held back entirely still calls its callback", async () => {
+  await withSecretScope(async () => {
+    const out = sink();
+    registerSecret("callback-secret-0123456789");
+    let called = false;
+    redactingStream(out).write("callback-", () => {
+      called = true;
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.ok(called);
+  });
+});

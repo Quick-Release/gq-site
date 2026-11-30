@@ -1030,3 +1030,32 @@ test("ploi fonts reads the .env in the shape Ploi documents, { content }", async
   assert.equal(result.code, 0, result.stderr);
   assert.equal(state.env, `${READY_ENV}GETQUICK_GOOGLE_FONTS_API_KEY='${FONTS_KEY_VALUE}'\n`);
 });
+
+test("ploi fonts, media and events never write over an answer that isn't a .env", async () => {
+  const fixture = await fontsSite();
+  for (const command of [
+    ["ploi", "fonts"],
+    ["ploi", "media"],
+    ["ploi", "events"],
+  ]) {
+    const { fetch, state } = fakeProviders({
+      envField: "content",
+      state: { env: "Permission denied" },
+    });
+    const result = await fixture.run(command, {
+      env: {
+        PLOI_API_TOKEN: "ploi-secret",
+        GETQUICK_GOOGLE_FONTS_API_KEY: "fonts-key",
+        S3_UPLOADS_KEY: "k",
+        S3_UPLOADS_SECRET: "s",
+        PUBLICATION_EVENT_SECRET: "fixture-event-signing-key-0123456789abcdef",
+      },
+      fetch,
+      exec: fakeRegistry(),
+    });
+    assert.equal(result.code, 1, command.join(" "));
+    assert.match(result.stderr, /couldn't read the Ploi site's \.env/u, command.join(" "));
+    assert.equal(state.env, "Permission denied");
+    assert.ok(!fetch.requests.some(({ method }) => method === "PATCH"), command.join(" "));
+  }
+});

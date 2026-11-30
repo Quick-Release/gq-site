@@ -41,9 +41,13 @@ export function dotenvAssignments(source) {
   return assignments;
 }
 
+// Each name's value as the CMS loads it: its loader is immutable (Bedrock's
+// config/application.php), so a name's first assignment wins.
 export function parseDotenv(source) {
   const env = {};
-  for (const { name, value } of dotenvAssignments(source)) env[name] = value;
+  for (const { name, value } of dotenvAssignments(source)) {
+    if (!Object.hasOwn(env, name)) env[name] = value;
+  }
   return env;
 }
 
@@ -52,14 +56,21 @@ export function hasAssignment(source, key) {
   return dotenvAssignments(source).some(({ name }) => name === key);
 }
 
-// Whether `source` is a .env gq can stand on: at least one assignment, and no
-// line outside one but blank lines and comments. Anything else (an error
-// page, "Permission denied") is never taken for a .env, so nothing is ever
-// written over it.
+// Whether `source` is a .env gq can stand on: at least one assignment, no
+// unquoted value with whitespace in it (phpdotenv refuses one, so
+// `Error=Permission denied` isn't a .env), and no line outside an assignment
+// but blank lines and comments. Anything else (an error page, "Permission
+// denied") is never taken for a .env, so nothing is ever written over it.
 export function isParseableDotenv(source) {
   if (typeof source !== "string") return false;
   const assignments = dotenvAssignments(source);
   if (assignments.length === 0) return false;
+  for (const { start, end } of assignments) {
+    const text = source.slice(start, end);
+    const value = text.slice(ASSIGNMENT_START.exec(text)[0].length);
+    if (value.startsWith("'") || value.startsWith('"')) continue;
+    if (/\s/u.test(value.replace(/\s+#.*$/u, "").trimEnd())) return false;
+  }
   let cursor = 0;
   for (const { start, end } of [...assignments, { start: source.length, end: source.length }]) {
     const between = source.slice(cursor, start);
@@ -102,17 +113,21 @@ export function applyEnv(source, values) {
 
 export const REDACTED_VALUE = "[redacted]";
 
-// A name gq may print: the CMS's grammar, and either a separator (`_`, `.`)
-// or at most 16 characters. A long run of letters and digits with neither is
-// as likely a key (a base64 seed ending in `=`) as a name, so it's never shown.
+// A variable name gq may print: a conventional one, upper-case words joined by
+// `_` or `.` (NOTES.VALUE too), or one word of at most 8 characters (DEBUG).
+// Anything else the CMS would accept as a name (lower case, a JWT, a run of
+// base64 ending in `=`) may be a secret, so it's never shown.
+const CONVENTIONAL_NAME = /^[A-Z][A-Z0-9]*(?:[_.][A-Z0-9]+)*$/u;
+
 function isPrintableName(name) {
-  return /^[A-Za-z0-9_.]+$/u.test(name) && (name.length <= 16 || /[_.]/u.test(name));
+  return CONVENTIONAL_NAME.test(name) && (/[_.]/u.test(name) || name.length <= 8);
 }
 
-// Whether `name` (a variable's, or a JSON property's beside a .env) may be
-// printed.
+// Whether a JSON property's name beside a .env may be printed: a variable
+// name gq would print, or a short lower-case field name (`content`, `data`).
 export function printableName(name) {
-  return isPrintableName(String(name));
+  const text = String(name);
+  return isPrintableName(text) || /^[a-z][a-z_]{0,23}$/u.test(text);
 }
 
 // `source` as names only: `NAME=[redacted]` for each top-level assignment

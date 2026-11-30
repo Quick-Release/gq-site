@@ -165,6 +165,7 @@ function maskEnvironment(endpoint, value) {
   if (!isEnvironmentOperation(endpoint)) return value;
   const mask = (entry) => {
     if (typeof entry === "string") return dotenvNamesOnly(decodeJsonString(entry));
+    if (typeof entry === "number") return "[redacted]";
     if (Array.isArray(entry)) return entry.map(mask);
     if (entry && typeof entry === "object") {
       return Object.fromEntries(

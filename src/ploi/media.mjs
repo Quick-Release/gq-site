@@ -5,9 +5,9 @@
 //
 //   gq ploi media [--dry-run]
 
-import { applyEnv } from "../dotenv-text.mjs";
+import { applyEnv, isParseableDotenv } from "../dotenv-text.mjs";
 import { createReporter } from "../cli/reporter.mjs";
-import { createPloiServerClient, ploiEnvText } from "./server-client.mjs";
+import { createPloiServerClient, ploiEnvText, UNREADABLE_ENV } from "./server-client.mjs";
 
 // The .env lines S3 Uploads reads; the credentials come from the secret store.
 export function mediaEnv({ accountId, bucket, domain }, { key, secret }) {
@@ -52,6 +52,8 @@ export async function runMedia({ context, parsed, fetch, io, interactive }) {
   if (typeof current !== "string" || !current.trim()) {
     throw new Error("The Ploi site has no .env yet; run gq ploi provision first.");
   }
+  // Never written over: text that isn't a .env (an error, "Permission denied").
+  if (!isParseableDotenv(current)) throw new Error(UNREADABLE_ENV);
 
   const { output, changed } = applyEnv(
     current,

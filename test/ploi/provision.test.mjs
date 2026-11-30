@@ -189,7 +189,7 @@ test("reports drift without touching the site's system user", async () => {
 
 test("writes the .env before creating the database, with matching credentials", async () => {
   const client = fakeClient({ lists: {}, gets: {} });
-  const state = { site: { id: 10 } };
+  const state = { site: { id: 10 }, envStatus: "missing" };
   await applyAction({ id: "database" }, { client, config, state });
 
   assert.deepEqual(
@@ -296,7 +296,8 @@ test("recreates the database user with the password written to the .env", async 
       return {};
     },
   };
-  const state = { site: { id: 10 }, database: { id: 5 } };
+  // Ploi answered 404 for the site's .env: it is written from the template.
+  const state = { site: { id: 10 }, database: { id: 5 }, envStatus: "missing" };
   await applyAction({ id: "database-credentials" }, { client, config, state, pollMs: 1 });
 
   const envWrite = writes.find((write) => write.method === "PATCH");
@@ -353,6 +354,7 @@ test("never rewrites a .env Ploi answered without one: only a 404 means it's mis
     { content: "  \n" },
     { data: null },
     { content: "Permission denied" },
+    { content: "Error=Permission denied" },
     { content: "<html>Server Error</html>" },
   ]) {
     const fixture = provisionedFixture();
@@ -409,7 +411,7 @@ test("a generated database password never reaches output, even in Ploi's refusal
     };
     const error = await applyAction(
       { id: "database" },
-      { client, config, state: { site: { id: 10 } } },
+      { client, config, state: { site: { id: 10 }, envStatus: "missing" } },
     ).then(
       () => assert.fail("expected the refusal"),
       (caught) => caught,
@@ -469,6 +471,8 @@ test("a .env is ready by its parsed DB_NAME, however it is quoted", () => {
     assert.ok(isEnvReady(`${line}\nAUTH_KEY='salt'\n`, "larkspur_staging"), line);
   }
   assert.ok(!isEnvReady("# DB_NAME='larkspur_staging'\nAUTH_KEY='salt'\n", "larkspur_staging"));
+  // The CMS's loader is immutable: the first assignment of a name wins.
+  assert.ok(!isEnvReady("DB_NAME='old'\nDB_NAME='larkspur_staging'\n", "larkspur_staging"));
 });
 
 test("never removes the git repository without a readable .env to restore, or Ploi's 404", async () => {
@@ -491,4 +495,54 @@ test("never removes the git repository without a readable .env to restore, or Pl
     },
   );
   assert.ok(missing.writes.includes("DELETE /sites/10/repository"));
+});
+
+test("a database step on a site made in the same run reads its .env first, and stops on one it can't read", async () => {
+  for (const [answer, outcome] of [
+    [null, "template"],
+    [{ content: "Permission denied" }, "refused"],
+    [{ content: "CUSTOM='kept'\n" }, "repaired"],
+  ]) {
+    const writes = [];
+    const client = {
+      async request(method, path, body, { allowNotFound = false } = {}) {
+        if (method === "GET" && path === "/sites/10/env")
+          return answer === null ? (allowNotFound ? null : {}) : answer;
+        writes.push({ method, path, body });
+        return { data: {} };
+      },
+    };
+    const run = applyAction({ id: "database" }, { client, config, state: { site: { id: 10 } } });
+    if (outcome === "refused") {
+      await assert.rejects(run, /couldn't read the site \.env/u);
+      assert.equal(writes.length, 0);
+      continue;
+    }
+    await run;
+    const env = writes.find(({ path }) => path === "/sites/10/env").body.content;
+    if (outcome === "repaired") assert.match(env, /^CUSTOM='kept'$/mu);
+    else assert.match(env, /^DB_NAME='larkspur_staging'$/mu);
+  }
+});
+
+test("the switch to custom deployments restores the .env even when the read after it fails", async () => {
+  const ploi = repositoryClient({ env: "DB_NAME='larkspur_staging'\n" });
+  const request = ploi.client.request;
+  let reads = 0;
+  ploi.client.request = async (method, path, ...rest) => {
+    if (method === "GET" && path === "/sites/10/env" && (reads += 1) > 1)
+      throw new Error("Ploi GET .env failed with HTTP 500");
+    return request(method, path, ...rest);
+  };
+  await applyAction(
+    { id: "deployments" },
+    {
+      client: ploi.client,
+      config,
+      state: { site: { id: 10 }, repository: { provider: "github" } },
+      pollMs: 1,
+    },
+  ).catch(() => {});
+  assert.ok(ploi.writes.includes("PATCH /sites/10/env"));
+  assert.equal(ploi.env, "DB_NAME='larkspur_staging'\n");
 });
