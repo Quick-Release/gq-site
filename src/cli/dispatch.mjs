@@ -68,6 +68,12 @@ import {
   offboardCommandOptions,
   runOffboardCommand,
 } from "../offboard/commands.mjs";
+import {
+  isTelemetryCommand,
+  runTelemetryCommand,
+  telemetryCommandOptions,
+  TELEMETRY_USAGE,
+} from "../telemetry/commands.mjs";
 import { refuseWhenOffboarded } from "../offboard/guard.mjs";
 import { VERSION } from "../version.mjs";
 
@@ -218,6 +224,18 @@ export async function runCli(
       exec,
       clock,
       stdin,
+      io,
+      interactive,
+    });
+  }
+
+  if (isTelemetryCommand(parsed.command)) {
+    return runTelemetryCommand(parsed.command, {
+      context,
+      parsed,
+      env,
+      fetch,
+      exec,
       io,
       interactive,
     });
@@ -409,6 +427,7 @@ function validateCommand(parsed) {
           mediaCommandOptions(parsed.command) ??
           frontendCommandOptions(parsed.command) ??
           siteCommandOptions(parsed.command) ??
+          telemetryCommandOptions(parsed.command) ??
           offboardCommandOptions(parsed.command),
       };
   if (!allowedOptions) throw new Error(`Unknown command: ${command}. Run gq --help.`);
@@ -536,6 +555,9 @@ ${FRONTEND_USAGE.map((usage) => `  ${usage}`).join("\n")}
 
 Site readiness:
 ${SITE_USAGE.map((usage) => `  ${usage}`).join("\n")}
+
+Plugin telemetry credential (gq-telemetry Site registry):
+${TELEMETRY_USAGE.map((usage) => `  ${usage}`).join("\n")}
 
 Offboarding (cut, restore or archive a Site):
 ${OFFBOARD_USAGE.map((usage) => `  ${usage}`).join("\n")}

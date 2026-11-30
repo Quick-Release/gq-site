@@ -77,6 +77,11 @@ gq frontend events check [--url <frontend origin>] [--json]
 gq site check [--url <frontend origin>] [--json]
 gq site check --local [--json]
 
+gq telemetry provision | rotate | revoke <staging|production>
+gq telemetry off | on <staging|production>
+gq telemetry status <staging|production> [--json]
+gq telemetry ploi <staging|production> [--dry-run]
+
 gq offboard [--dry-run] [--yes]
 gq offboard --restore [--dry-run] [--yes]
 gq offboard --archive [--dry-run] [--yes]
@@ -128,8 +133,8 @@ outside a terminal. While `offboarded` is set, every command that would expose
 the Site again refuses: `cloudflare media|deploy-token|ci|releases|custom-hostname`
 (not its `status`),
 `github setup`, `ci deploy`, `ploi provision|events|media|release`, a
-`ploi api` operation that writes (unless `--dry-run`), `release push|tag|package` and
-`frontend refresh|secrets`. `--archive` (irreversible, only once `offboarded`
+`ploi api` operation that writes (unless `--dry-run`), `release push|tag|package`,
+`frontend refresh|secrets` and `telemetry provision|rotate|on|ploi`. `--archive` (irreversible, only once `offboarded`
 is recorded) archives the Site's content to
 `r2://offboarded-clients/<project>/<UTC date>/`, reads it all back, and only
 then deletes its Ploi site, Workers, D1 stores, buckets, its own backups,
@@ -148,6 +153,11 @@ behind Cloudflare Access; `put` refuses bytes without a passing `validate`
 confirms the new revision. `gq wp` is break-glass WP-CLI through a Ploi
 one-off script, from an allowlist, with a `gq db backup` before any write. See
 [Agent access to production CMS content](../guides/cms-content.md).
+`gq telemetry` gives the Site its Plugin telemetry credential for staging or
+production (never local or dev), rotates, revokes or delivers it to the CMS,
+switches the stage off or on in `gq-telemetry`'s Site registry, and checks the
+registry against Sigillo. See
+[Plugin telemetry credential](../guides/plugin-telemetry.md).
 `gq packages check|propose` read the blueprint, not a Site, and are documented
 in [Blueprint packages](packages.md).
 `gq skills update` works from any Git repository and is documented in the

@@ -3,6 +3,17 @@
 All notable changes to `@getquick/site` are recorded here. Versions follow
 [Semantic Versioning](https://semver.org/); each release is tagged `v<version>`.
 
+## Unreleased
+
+- `gq telemetry` gives a Site its Plugin telemetry credential (gq-platform
+  ADR 0016) for staging or production, never local or dev: `provision`,
+  `rotate` and `revoke` a per-Site Ed25519 key in `gq-telemetry`'s Site
+  registry, `off` and `on` switch a stage, `status` checks the registry
+  against the Site's Sigillo, and `ploi` delivers the key to the CMS's
+  `.env`. The private key lives only in the stage's Sigillo environment and
+  the CMS. The registry's Access service token is read from GQ Platform
+  `ops`. See [Plugin telemetry credential](docs/guides/plugin-telemetry.md).
+
 ## 0.45.2 — 2026-11-29
 
 - New content and commerce CMS scaffolds pin Safe SVG 2.5.2, Simple History

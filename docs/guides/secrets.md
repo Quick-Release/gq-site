@@ -121,6 +121,24 @@ gq sigillo secrets local delete COMPOSER_AUTH
 
 Never copy either into a Site's Sigillo, `.env` or `~/.config/gq/ops.env`.
 
+## GQ Platform `ops`: the telemetry registry
+
+`gq telemetry` changes `gq-telemetry`'s Site registry through a Cloudflare
+Access service token that's the fleet's, not a Site's. It lives once in GQ
+Platform `ops`:
+
+| Secret                                | What it is                               | Read by        |
+| ------------------------------------- | ---------------------------------------- | -------------- |
+| `GQ_TELEMETRY_REGISTRY_URL`           | the registry's HTTPS origin              | `gq telemetry` |
+| `GQ_TELEMETRY_REGISTRY_CLIENT_ID`     | the Access service token's Client ID     | `gq telemetry` |
+| `GQ_TELEMETRY_REGISTRY_CLIENT_SECRET` | the Access service token's Client Secret | `gq telemetry` |
+
+`gq` reads them per command, with your own Sigillo login, and a value in the
+command's environment wins. Never copy them into a Site. A Site's own Plugin
+telemetry credential, `GQ_TELEMETRY_PRIVATE_KEY` and `GQ_TELEMETRY_KEY_ID`,
+lives in the Site's Sigillo environment for that stage (`staging` or
+`production`). See [Plugin telemetry credential](plugin-telemetry.md).
+
 ## A Site's own Composer logins
 
 A registry only one Site installs from, such as Gravity Forms'
