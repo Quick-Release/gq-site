@@ -3,7 +3,7 @@ import { redactText } from "../cli/redact.mjs";
 // A site's .env (`/sites/{site}/env`): Ploi's answers to it may repeat the
 // .env, credentials and all, so they are never shown, only the status.
 export function isEnvPath(path) {
-  return /\/sites\/[^/?#]+\/env(?:[?#]|$)/u.test(String(path));
+  return /\/sites\/[^/?#]+\/env\/?(?:[?#]|$)/u.test(String(path));
 }
 
 export function envFailure(method, status) {

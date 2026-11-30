@@ -645,3 +645,26 @@ test("ploi api --dry-run of a .env operation shows the method and path only", as
     path: "/api/servers/12/sites/34/env",
   });
 });
+
+test("ploi api --all never follows a page link into a site's .env", async () => {
+  const fixture = await createFixtureSite();
+  const seed = "paged-seed-0123456789";
+  for (const next of [
+    "https://ploi.io/api/servers/12/sites/34/env",
+    "https://ploi.io/api/servers/12/sites/34/env/?x=1",
+  ]) {
+    const fetch = recordingFetch(({ url }) =>
+      new URL(url).pathname.includes("/env")
+        ? json({ message: seed, data: [seed] }, 422)
+        : { data: [{ id: 1 }], links: { next } },
+    );
+    const result = await fixture.run(["ploi", "api", "servers.list-servers", "--all"], {
+      env: PLOI_TOKEN,
+      fetch,
+    });
+    assert.equal(result.code, 1, next);
+    assert.match(result.stderr, /won't follow a page link to a site's \.env/u);
+    assert.ok(!fetch.requests.some(({ url }) => new URL(url).pathname.includes("/env")), next);
+    assert.ok(!result.stdout.includes(seed) && !result.stderr.includes(seed));
+  }
+});

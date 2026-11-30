@@ -79,9 +79,17 @@ export function renderEnv(
     .replace(/^DB_NAME=.*$/mu, `DB_NAME='${database}'`)
     .replace(/^DB_USER=.*$/mu, `DB_USER='${database}'`)
     .replace(/^DB_PASSWORD=.*$/mu, `DB_PASSWORD='${password}'`)
-    .replace(/^([A-Z_]+(?:KEY|SALT))='replace-me'$/gmu, (_, key) => `${key}='${secret()}'`);
+    .replace(/^([A-Z_]+)='replace-me'$/gmu, (line, key) =>
+      WORDPRESS_SALTS.includes(key) ? `${key}='${secret()}'` : line,
+    );
   if (placeholderPattern.test(env)) {
     throw new Error("The .env template still has placeholders after rendering.");
+  }
+  // Read back as the CMS would before it's ever written.
+  if (!isParseableDotenv(env) || parseDotenv(env).DB_NAME !== database) {
+    throw new Error(
+      "The .env template isn't one gq can write (only NAME=value lines, `#` comments and blank lines, with DB_NAME set): fix ploi.envTemplate.",
+    );
   }
   return env;
 }

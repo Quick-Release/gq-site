@@ -50,6 +50,10 @@ export function createPloiClient(options) {
       items.push(...payload.data);
       next = payload.links?.next || payload.meta?.next_page_url || null;
       if (next) next = toApiUrl(next);
+      // A site's .env is never fetched by following a link.
+      if (next && isEnvPath(new URL(next).pathname)) {
+        throw new Error("gq won't follow a page link to a site's .env.");
+      }
     }
 
     return items;

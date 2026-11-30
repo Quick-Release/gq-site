@@ -595,3 +595,33 @@ test("repair generates only WordPress's salts, never touching another placeholde
   assert.match(env, /^GQ_TELEMETRY_PRIVATE_KEY='replace-me'$/mu, "left as it was");
   assert.doesNotMatch(env, /^AUTH_KEY='replace-me'$/mu);
 });
+
+test("the template render generates only WordPress's salts and is checked before it's written", () => {
+  const rendered = renderEnv(`${template}\nSTRIPE_KEY='keep-me'\n`, {
+    database: "larkspur_staging",
+    password: "pw",
+    adminDomain: "admin.example.test",
+    frontendDomain: "fe.example.test",
+  });
+  assert.match(rendered, /^STRIPE_KEY='keep-me'$/mu);
+  assert.throws(
+    () =>
+      renderEnv(`${template}\nSTRIPE_KEY='replace-me'\n`, {
+        database: "larkspur_staging",
+        password: "pw",
+        adminDomain: "a.test",
+        frontendDomain: "f.test",
+      }),
+    /placeholders/u,
+  );
+  assert.throws(
+    () =>
+      renderEnv(template.replace(/^DB_NAME=.*$/mu, "DB_NAME = x"), {
+        database: "larkspur_staging",
+        password: "pw",
+        adminDomain: "a.test",
+        frontendDomain: "f.test",
+      }),
+    /template/u,
+  );
+});

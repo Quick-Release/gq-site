@@ -78,12 +78,51 @@ export function registerSecret(value) {
 export function redactKnownSecrets(text) {
   const secrets = scope.getStore();
   if (!secrets || secrets.size === 0 || typeof text !== "string") return text;
-  let output = text;
-  // Longest first, so a secret containing another is replaced whole.
-  for (const secret of [...secrets].sort((a, b) => b.length - a.length)) {
-    output = output.replaceAll(secret, REDACTED);
+  // Every match of every secret, merged where they overlap or nest, each
+  // merged range replaced once: no part of any secret is left beside a mask.
+  const ranges = mergedRanges(matchRanges(text, secrets));
+  let output = "";
+  let cursor = 0;
+  for (const [start, end] of ranges) {
+    output += `${text.slice(cursor, start)}${REDACTED}`;
+    cursor = end;
   }
-  return output;
+  return output + text.slice(cursor);
+}
+
+// [start, end) of each occurrence of each secret in `text`.
+function matchRanges(text, secrets) {
+  const ranges = [];
+  for (const secret of secrets) {
+    for (let index = text.indexOf(secret); index !== -1; index = text.indexOf(secret, index + 1)) {
+      ranges.push([index, index + secret.length]);
+    }
+  }
+  return ranges;
+}
+
+function mergedRanges(ranges) {
+  const merged = [];
+  for (const [start, end] of ranges.sort((a, b) => a[0] - b[0])) {
+    const last = merged.at(-1);
+    if (last && start <= last[1]) last[1] = Math.max(last[1], end);
+    else merged.push([start, end]);
+  }
+  return merged;
+}
+
+// Where a write may cut `text`: before the longest end that could start a
+// secret, and never inside a match (moved back to its start), so nothing of
+// a secret goes out ahead of the rest of it.
+function safeCut(text) {
+  const secrets = scope.getStore();
+  if (!secrets || secrets.size === 0) return text.length;
+  let cut = text.length - pendingPrefixLength(text);
+  const ranges = mergedRanges(matchRanges(text, secrets));
+  for (const [start, end] of ranges) {
+    if (start < cut && end > cut) cut = start;
+  }
+  return cut;
 }
 
 // The longest end of `text` that is the start of a registered secret (but not
@@ -135,15 +174,14 @@ export function redactingStream(stream) {
           if (typeof chunk !== "string" && !(chunk instanceof Uint8Array)) {
             return target.write(chunk, ...rest);
           }
-          // Whole secrets are masked first, then the longest end that could
-          // still start one is held back: a secret that ends with its own
-          // beginning can't leave its body out ahead of the held tail.
-          const text = redactKnownSecrets(
-            pending + (typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8")),
-          );
-          const held = pendingPrefixLength(text);
-          pending = text.slice(text.length - held);
-          return emit(text.slice(0, text.length - held), rest);
+          // Held text stays raw, so a secret (nested, overlapping or ending
+          // with its own beginning) is always matched whole; what goes out is
+          // cut where no secret is split, then masked.
+          const text =
+            pending + (typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8"));
+          const cut = safeCut(text);
+          pending = text.slice(cut);
+          return emit(text.slice(0, cut), rest);
         };
       }
       const value = Reflect.get(target, property, target);

@@ -16,15 +16,27 @@
 // assigned twice in the file the later assignment wins.
 
 export const NOT_EDITABLE_ENV =
-  "gq couldn't read the Ploi site's .env as one it may edit (only NAME=value lines, `#` comments and blank lines), so it didn't change it: fix the .env by hand in Ploi, then re-run.";
+  "gq won't edit this .env (it edits only NAME=value lines, `#` comments and blank lines), so it didn't change it: fix the .env by hand, then re-run.";
 
 const ASSIGNMENT = /^(?:export[ \t]+)?([A-Z][A-Z0-9_]*)=/u;
 const TRAILER = /^(?:[ \t]+#.*)?[ \t]*$/u;
+// A line outside the strict form that the CMS may still load.
+const LENIENT_ASSIGNMENT = /^[ \t]*(?:export[ \t]+)?([A-Za-z0-9_.]+)[ \t]*=[ \t]*(.*)$/u;
 
-// `source` read in the strict form: { strict, assignments } where each
-// assignment is { name, value, start, end } (`start`..`end` its whole text,
-// its line ending excluded; `value` as the CMS reads it). `strict` is false
-// when any line falls outside the form; such lines are skipped.
+// A lenient line's value: its quotes, or an unquoted one's ` # comment`,
+// removed.
+function lenientValue(text) {
+  const quoted = /^(['"])(.*?)\1/u.exec(text);
+  if (quoted) return quoted[2];
+  return text.replace(/[ \t]+#.*$/u, "").trim();
+}
+
+// `source` read: { strict, assignments } where each assignment is
+// { name, value, start, end } (`start`..`end` its whole text, its line ending
+// excluded; `value` as the CMS reads it). `strict` is false when any line
+// falls outside the strict form. Such a line is still read, as leniently as
+// the CMS reads it (spaces around `=`, an indented name), so a reader sees
+// every value the CMS loads; but a .env that has one is never edited.
 export function readDotenv(source) {
   const assignments = [];
   let strict = true;
@@ -40,6 +52,15 @@ export function readDotenv(source) {
     const assignment = match && readValue(source, lineStart + match[0].length, lineEnd);
     if (!assignment) {
       strict = false;
+      const lenient = LENIENT_ASSIGNMENT.exec(line);
+      if (lenient) {
+        assignments.push({
+          name: lenient[1],
+          value: lenientValue(lenient[2]),
+          start: lineStart,
+          end: lineEnd,
+        });
+      }
       lineStart = nextLine(source, lineEnd);
       continue;
     }

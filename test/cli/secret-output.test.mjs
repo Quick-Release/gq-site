@@ -156,3 +156,21 @@ test("a secret that ends with its own beginning never leaks across two writes", 
     assert.equal(out.text(), "Q [redacted]\n");
   });
 });
+
+test("nested and overlapping secrets never leak a part across writes", async () => {
+  await withSecretScope(async () => {
+    const out = sink();
+    const stream = redactingStream(out);
+    registerSecret("0123456789ABCDEFGH");
+    registerSecret("456789ABCDEF");
+    registerSecret("CDEFGHIJKLMNOPQR");
+    stream.write("x 0123456789ABCDEFG");
+    stream.write("H y CDEFGHIJ");
+    stream.write("KLMNOPQR z\n");
+    stream.flushRedacted();
+    for (const part of ["0123", "GH", "IJKL", "MNOPQR", "456789"]) {
+      assert.ok(!out.text().includes(part), part);
+    }
+    assert.equal(out.text(), "x [redacted] y [redacted] z\n");
+  });
+});
