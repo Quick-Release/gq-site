@@ -300,7 +300,9 @@ async function runPloi({ context, parsed, env, exec, fetch, io, interactive, sta
         ...emptied(current, [TELEMETRY_DISABLED]),
       };
   const state = clearing ? "switched off, no key" : `key ${delivery.keyId}, switched on`;
-  const { output, changed } = applyEnv(current, lines);
+  // Every telemetry line as the exact literal gq intends (never one that
+  // resolves through another variable).
+  const { output, changed } = applyEnv(current, lines, { literal: true });
   if (changed.length === 0) {
     ui.outro(`The Ploi .env already has ${siteId} ${stage}'s telemetry settings: ${state}.`);
     return 0;

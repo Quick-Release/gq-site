@@ -1148,3 +1148,15 @@ test("telemetry ploi never writes over an answer that isn't a .env", async () =>
     assert.ok(!registry.fetch.requests.some(({ method }) => method === "PATCH"), junk);
   }
 });
+
+test("telemetry ploi writes its switch as a literal, never leaving one that resolves through another variable", async () => {
+  const fixture = await site();
+  const sigillo = fakeSigillo();
+  const registry = fakeRegistry({ ploiEnv: 'FLAG=1\nGQ_TELEMETRY_DISABLED="${FLAG}"\n' });
+  registry.sites.set("fixture-site/production", { status: "off", publicKey: null });
+
+  const result = await cmsRun(fixture, registry, sigillo)(["telemetry", "ploi", "production"]);
+
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(registry.ploi.env, "FLAG=1\nGQ_TELEMETRY_DISABLED='1'\n");
+});

@@ -119,15 +119,19 @@ function readValue(source, from, lineEnd) {
       return null;
     }
     const end = endOfLine(source, close);
-    // A value over several lines must close at the very end of its line:
-    // phpdotenv doesn't see a `"` that starts a line followed by anything as
-    // the close, and would read on.
-    if (close > lineEnd ? end !== close + 1 : !TRAILER.test(source.slice(close + 1, end))) {
+    // phpdotenv 5.7 doesn't see a `"` that starts a line followed by
+    // anything as the close of a value over several lines, and reads on; a
+    // close at the end of a content line, perhaps with a comment, it sees.
+    const opensLine = close > lineEnd && /[\r\n]/u.test(source[close - 1]);
+    if (opensLine ? end !== close + 1 : !TRAILER.test(source.slice(close + 1, end))) {
       return null;
     }
     return { value: raw, end, interpolated: quote === '"' };
   }
   const match = /^([^\s#'"]*)/u.exec(source.slice(from, lineEnd));
+  // phpdotenv interpolates an unquoted `${NAME}` too, from the process
+  // environment first: never edited around.
+  if (match[1].includes("${")) return null;
   if (!TRAILER.test(source.slice(from + match[1].length, lineEnd))) return null;
   return { value: match[1], end: lineEnd };
 }
@@ -153,13 +157,18 @@ export function isParseableDotenv(source) {
   return strict && assignments.length > 0;
 }
 
+// With `literal`, a key's every assignment must be exactly `KEY='value'`:
+// any other text is rewritten, even text that resolves to the same value
+// (`"${FLAG}"`, which the CMS may resolve from its own environment), and the
+// read-back compares that exact text. gq telemetry's own keys are written so.
+//
 // Sets each key to its value, every assignment of it (exported or repeated),
 // or appends it as a line of its own, after any trailing blank lines and with
 // the file's own line ending; every other line is kept as it is. Refuses a
 // .env outside the strict form, and a value it couldn't write as one quoted
 // line; then reads its own result back and refuses unless each key now has
 // exactly its value.
-export function applyEnv(source, values) {
+export function applyEnv(source, values, { literal = false } = {}) {
   if (source.trim() && !readDotenv(source).strict) throw new Error(NOT_EDITABLE_ENV);
   let output = source;
   const changed = [];
@@ -176,7 +185,9 @@ export function applyEnv(source, values) {
       changed.push(key);
       continue;
     }
-    const stale = spans.filter((span) => span.value !== value);
+    const stale = spans.filter((span) =>
+      literal ? output.slice(span.start, span.end) !== line : span.value !== value,
+    );
     if (stale.length === 0) continue;
     // Last first, so the earlier spans' offsets still hold.
     for (const { start, end } of [...stale].reverse()) {
@@ -186,7 +197,15 @@ export function applyEnv(source, values) {
   }
   const written = readDotenv(output);
   const effective = parseDotenv(output);
-  if (!written.strict || Object.entries(values).some(([key, value]) => effective[key] !== value)) {
+  const exact = ([key, value]) =>
+    written.assignments
+      .filter(({ name }) => name === key)
+      .every(({ start, end }) => output.slice(start, end) === `${key}='${value}'`);
+  if (
+    !written.strict ||
+    Object.entries(values).some(([key, value]) => effective[key] !== value) ||
+    (literal && !Object.entries(values).every(exact))
+  ) {
     throw new Error(NOT_EDITABLE_ENV);
   }
   return { output, changed };
