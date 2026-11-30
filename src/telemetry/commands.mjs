@@ -1,13 +1,19 @@
 // `gq telemetry`: a Site's Plugin telemetry credential (gq-platform ADR 0016),
 // one per stage, staging or production. Local and dev never get one.
 //
-// - provision: a new key pair; the private key goes to the Site's Sigillo
-//   environment for the stage (over stdin, never argv, disk or output), then
-//   the public key to gq-telemetry's Site registry.
+// - provision, rotate: a new key pair; the private key goes to the Site's
+//   Sigillo environment for the stage (over stdin, never argv, disk or
+//   output), then the public key to gq-telemetry's Site registry.
+// - revoke, off, on: the stage's key or status in the registry.
+// - status: the registry's record against the key ID Sigillo keeps.
+// - ploi: the stage's credential from Sigillo into the Ploi site's .env.
 //
 // The Site ID is gq.ops.json `project`.
 //
-//   gq telemetry provision <staging|production>
+//   gq telemetry provision | rotate | revoke <staging|production>
+//   gq telemetry off | on <staging|production>
+//   gq telemetry status <staging|production> [--json]
+//   gq telemetry ploi <staging|production> [--dry-run]
 
 import { printValue } from "../cli/output.mjs";
 import { createReporter } from "../cli/reporter.mjs";

@@ -23,6 +23,11 @@ The stage is `staging` or `production`. Local and dev never get a credential,
 so they can never send, and `gq telemetry` refuses `local`, `dev` and
 `development` before it reads or changes anything.
 
+Production keys can be issued now, but the receiver rejects production
+snapshots until its production gate opens, after the legal review in
+[gq-platform #313](https://github.com/Quick-Release/gq-platform/issues/313).
+Staging sends first.
+
 ## The credential
 
 An Ed25519 key pair, new every time: the registry never accepts a key twice.
@@ -70,10 +75,15 @@ revoked key stays in Sigillo and in the CMS, where it is useless.
 `gq telemetry ploi <stage>` reads the stage's credential from Sigillo and
 sets those two lines of the Ploi site's `.env`, leaving every other line as it
 is. The next CMS release copies the `.env` into the CMS. It needs the Ploi
-token, so run it through `gq sigillo run staging`. It always reads the
-credential from Sigillo, never from the command's environment, so the
-staging key can't end up on a production CMS. `--dry-run` shows which lines
+token, so run it through `gq sigillo run staging`. It always reads the named
+stage's credential from Sigillo, never from the command's environment, which
+under `gq sigillo run staging` holds staging's. `--dry-run` shows which lines
 would change, never their values.
+
+`gq.ops.json` names one Ploi site, the Site's one CMS, so it holds one stage's
+credential at a time. Deliver the stage that CMS is: `production` once the
+Site is live. A key is bound to its stage, and the receiver rejects a
+snapshot whose stage isn't the key's (`400 site_mismatch`).
 
 ## Switch a Site off or on
 

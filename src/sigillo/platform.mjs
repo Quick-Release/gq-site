@@ -2,7 +2,8 @@
 // secrets, on the same Sigillo server as every Site's own project. It holds
 // the GETQUICK CI App (gq-platform ADR 0012) and the fleet's two registry
 // credentials, COMPOSER_AUTH and GITHUB_PACKAGES_TOKEN (gq-platform
-// ADR 0013). gq reads them per command, into memory, through the Site's
+// ADR 0013), and gq-telemetry's Site registry address and Access service
+// token (GQ_TELEMETRY_REGISTRY_*, telemetry/registry.mjs). gq reads them per command, into memory, through the Site's
 // Sigillo CLI and the operator's own login; they never reach a Site's Sigillo
 // project, argv or output.
 
