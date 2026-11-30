@@ -75,6 +75,7 @@ import {
   TELEMETRY_USAGE,
 } from "../telemetry/commands.mjs";
 import { refuseWhenOffboarded } from "../offboard/guard.mjs";
+import { registerEnvironmentSecrets } from "./secret-output.mjs";
 import { VERSION } from "../version.mjs";
 
 const COMMAND_OPTIONS = new Map([
@@ -95,6 +96,9 @@ export async function runCli(
   argv,
   { cwd, env, fetch, exec, lookup, clock, stdin, io, interactive },
 ) {
+  // The run's credentials, as its environment holds them, are masked in all
+  // its output (secret-output.mjs).
+  registerEnvironmentSecrets(env);
   // The Sigillo wrapper parses its own arguments: everything after `--` belongs
   // to the wrapped command, not to gq.
   if (isSigilloCommand(argv)) return runSigilloCommand(argv.slice(1), { cwd, env, exec, io });
@@ -148,6 +152,8 @@ export async function runCli(
     project: parsed.project,
     config: parsed.config,
   });
+  // With the project's .env and the machine's ops.env too.
+  registerEnvironmentSecrets(context.env);
   // An offboarded Site refuses whatever would expose it again (ADR 0011).
   refuseWhenOffboarded(parsed, context.config);
   const [provider, resource, action = "list"] = parsed.command;

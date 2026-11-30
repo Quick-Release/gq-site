@@ -35,7 +35,8 @@ export function createPloiServerClient({ token, serverId, fetch }) {
     if (allowNotFound && response.status === 404) return null;
     let data;
     try {
-      data = text ? JSON.parse(text) : {};
+      // A body that is JSON null is never taken for the 404 null below.
+      data = text ? (JSON.parse(text) ?? {}) : {};
     } catch {
       data = {};
     }

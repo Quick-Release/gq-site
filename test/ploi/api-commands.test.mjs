@@ -481,3 +481,44 @@ test("ploi api never prints Ploi's answer to a .env write, only its status", asy
   assert.ok(!result.stderr.includes(seed) && !result.stdout.includes(seed));
   assert.match(result.stderr, /HTTP 422/u);
 });
+
+test("ploi api shows an allowed name's value only when it's one plain value on its own line", async () => {
+  const fixture = await createFixtureSite();
+  const seed = "allowlist-seed-0123456789";
+  const leaks = [
+    `WP_ENV=production; SENTRY_DSN=https://${seed}@sentry.io/1`,
+    `WP_HOME="https://x" SENTRY_DSN=${seed}`,
+    `WP_HOME="https://x\nDB_PASSWORD="${seed}"`,
+    `WP_ENV=prod # ${seed}`,
+    `DB_HOST=mysql://root:${seed}@db`,
+  ];
+  for (const content of leaks) {
+    const result = await printedEnv(fixture, { content });
+    assert.ok(!result.stdout.includes(seed), `${JSON.stringify(content)} printed the seed`);
+  }
+  for (const answer of [{ file: `SENTRY_DSN=${seed}` }, { data: { other: `X=${seed}` } }]) {
+    const result = await printedEnv(fixture, answer);
+    assert.ok(!result.stdout.includes(seed), `${JSON.stringify(answer)} printed the seed`);
+  }
+  const dryRun = await fixture.run(
+    [
+      "ploi",
+      "api",
+      "environment.update-env-from-site",
+      "--data",
+      JSON.stringify({ file: `SENTRY_DSN=${seed}` }),
+      "--dry-run",
+    ],
+    { env: PLOI_TOKEN },
+  );
+  assert.equal(dryRun.code, 0, dryRun.stderr);
+  assert.ok(!dryRun.stdout.includes(seed));
+
+  const plain = await printedEnv(fixture, {
+    content:
+      "WP_HOME='https://admin.example.test'\nGRAPHQL_CORS_ORIGINS=https://a.test,https://b.test\n",
+  });
+  const printed = JSON.parse(plain.stdout).content;
+  assert.match(printed, /^WP_HOME='https:\/\/admin\.example\.test'$/mu);
+  assert.match(printed, /^GRAPHQL_CORS_ORIGINS=https:\/\/a\.test,https:\/\/b\.test$/mu);
+});

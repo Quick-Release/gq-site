@@ -15,6 +15,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
+import { registerSecret } from "../cli/secret-output.mjs";
 import { applyEnv } from "../dotenv-text.mjs";
 import { updateManifest } from "../manifest/manifest.mjs";
 import { isCommerce } from "../manifest/variant.mjs";
@@ -74,7 +75,11 @@ export function renderEnv(
     password,
     adminDomain,
     frontendDomain,
-    secret = () => randomBytes(48).toString("base64url"),
+    secret = () => {
+      const salt = randomBytes(48).toString("base64url");
+      registerSecret(salt);
+      return salt;
+    },
   },
 ) {
   const env = template
@@ -384,6 +389,7 @@ export async function applyAction(action, context) {
     }
     case "database-credentials": {
       const password = randomBytes(24).toString("base64url");
+      registerSecret(password);
       const env = renderEnv(config.envTemplate, {
         database: config.database,
         password,
@@ -416,6 +422,7 @@ export async function applyAction(action, context) {
       // fails, a re-run regenerates both; the reverse order would lose the
       // password.
       const password = randomBytes(24).toString("base64url");
+      registerSecret(password);
       const env = renderEnv(config.envTemplate, {
         database: config.database,
         password,

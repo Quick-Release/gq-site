@@ -5,7 +5,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   isPublicSettingName,
+  redactKnownSecrets,
   redactingStream,
+  registerEnvironmentSecrets,
   registerSecret,
   withSecretScope,
 } from "../../src/cli/secret-output.mjs";
@@ -73,4 +75,31 @@ test("only configuration named as such is left out of the registry", () => {
   ]) {
     assert.ok(!isPublicSettingName(name), name);
   }
+});
+
+test("byte chunks are masked like strings", async () => {
+  await withSecretScope(async () => {
+    const out = sink();
+    registerSecret("bytes-secret-0123456789");
+    redactingStream(out).write(new TextEncoder().encode("a bytes-secret-0123456789 b\n"));
+    assert.equal(out.text(), "a [redacted] b\n");
+  });
+});
+
+test("a run's credentials from its environment are registered, and nothing else in it", async () => {
+  await withSecretScope(async () => {
+    registerEnvironmentSecrets({
+      PLOI_API_TOKEN: "ploi-token-0123456789",
+      GETQUICK_STOREFRONT_PROXY_SECRET: "proxy-secret-0123456789",
+      COMPOSER_AUTH: '{"http-basic":{"x":{"password":"pw-0123456789"}}}',
+      HOME: "/home/someone-0123456789",
+      GQ_CI_BROKER_URL: "https://broker.example.test",
+    });
+    assert.equal(
+      redactKnownSecrets(
+        "ploi-token-0123456789 proxy-secret-0123456789 /home/someone-0123456789 https://broker.example.test",
+      ),
+      "[redacted] [redacted] /home/someone-0123456789 https://broker.example.test",
+    );
+  });
 });

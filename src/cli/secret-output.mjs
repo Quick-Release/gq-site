@@ -27,6 +27,25 @@ export function isPublicSettingName(name) {
   return PUBLIC_SETTING.test(String(name));
 }
 
+// Words that make a variable's name a credential's: its value is registered.
+const CREDENTIAL_WORDS = new Set([
+  ...["token", "tokens", "secret", "secrets", "password", "passwords", "passwd"],
+  ...["key", "keys", "private", "auth", "salt", "salts", "credential", "credentials"],
+]);
+
+// Registers the values of `env` (a run's environment) whose names are a
+// credential's (PLOI_API_TOKEN, GETQUICK_STOREFRONT_PROXY_SECRET,
+// COMPOSER_AUTH), but configuration named as such. Everything else in it
+// (HOME, PATH) is left alone, so ordinary output isn't masked.
+export function registerEnvironmentSecrets(env) {
+  for (const [name, value] of Object.entries(env ?? {})) {
+    const words = name.toLowerCase().split(/[^a-z0-9]+/u);
+    if (!isPublicSettingName(name) && words.some((word) => CREDENTIAL_WORDS.has(word))) {
+      registerSecret(value);
+    }
+  }
+}
+
 // Runs `body` with a registry of its own.
 export function withSecretScope(body) {
   return scope.run(new Set(), body);
@@ -64,9 +83,11 @@ export function redactingStream(stream) {
       if (property === "write") {
         return (chunk, ...rest) =>
           target.write(
-            typeof chunk === "string" || Buffer.isBuffer(chunk)
-              ? redactKnownSecrets(String(chunk))
-              : chunk,
+            typeof chunk === "string"
+              ? redactKnownSecrets(chunk)
+              : chunk instanceof Uint8Array
+                ? redactKnownSecrets(Buffer.from(chunk).toString("utf8"))
+                : chunk,
             ...rest,
           );
       }

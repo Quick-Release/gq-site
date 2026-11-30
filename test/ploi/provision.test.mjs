@@ -2,6 +2,8 @@
 // The command itself is covered at the run() seam in ploi-workflows.test.mjs.
 import assert from "node:assert/strict";
 import test from "node:test";
+import { redactKnownSecrets, withSecretScope } from "../../src/cli/secret-output.mjs";
+import { createPloiServerClient } from "../../src/ploi/server-client.mjs";
 
 import {
   applyAction,
@@ -367,4 +369,43 @@ test("never rewrites a .env Ploi answered without one: only a 404 means it's mis
   delete missing.gets["/sites/10/env"];
   const plan = planActions(config, await inspect(fakeClient(missing), config, resolvesToServer));
   assert.equal(plan.find((item) => item.id === "database-credentials").kind, "update");
+});
+
+test("Ploi's client answers null only for an allowed 404, never for a body that is JSON null", async () => {
+  const fetch = async (url) =>
+    String(url).endsWith("/missing")
+      ? new Response("", { status: 404 })
+      : new Response("null", { status: 200, headers: { "content-type": "application/json" } });
+  const client = createPloiServerClient({ token: "ploi-secret", serverId: "1", fetch });
+  assert.equal(await client.request("GET", "/missing", undefined, { allowNotFound: true }), null);
+  assert.deepEqual(
+    await client.request("GET", "/sites/10/env", undefined, { allowNotFound: true }),
+    {},
+  );
+});
+
+test("a generated database password never reaches output, even in Ploi's refusal", async () => {
+  await withSecretScope(async () => {
+    let password;
+    const client = {
+      async request(method, path, body) {
+        if (method === "POST" && path === "/databases") {
+          password = body.password;
+          throw new Error(
+            `Ploi POST /databases failed with 422: the password ${password} is invalid`,
+          );
+        }
+        return { data: {} };
+      },
+    };
+    const error = await applyAction(
+      { id: "database" },
+      { client, config, state: { site: { id: 10 } } },
+    ).then(
+      () => assert.fail("expected the refusal"),
+      (caught) => caught,
+    );
+    assert.ok(password);
+    assert.ok(!redactKnownSecrets(error.message).includes(password));
+  });
 });

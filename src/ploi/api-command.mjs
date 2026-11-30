@@ -151,28 +151,21 @@ export async function runPloiApiCommand({ context, parsed, fetch, io, interactiv
   printValue(io, redactSecrets(maskEnvironment(endpoint, result)), { json: true });
 }
 
-// A Site's .env, in an `environment.*` operation's response or request, is
-// printed default-deny: values only for names on dotenv-text.mjs's list,
-// every other value [redacted]. A .env JSON-encoded inside the field is
-// decoded first.
-const ENV_FIELDS = new Set(["content", "data", "env"]);
-
+// An `environment.*` operation's response and request may carry a Site's .env
+// in any field, so every string in them is printed default-deny: read as a
+// .env (decoded first when JSON-encoded), with values only for names on
+// dotenv-text.mjs's list; every other value, and any other text, [redacted].
 function maskEnvironment(endpoint, value) {
   if (!endpoint.id.startsWith("environment.")) return value;
-  const mask = (entry, inEnvField) => {
-    if (typeof entry === "string") return inEnvField ? maskDotenv(decodeJsonString(entry)) : entry;
-    if (Array.isArray(entry)) return entry.map((item) => mask(item, inEnvField));
+  const mask = (entry) => {
+    if (typeof entry === "string") return maskDotenv(decodeJsonString(entry));
+    if (Array.isArray(entry)) return entry.map(mask);
     if (entry && typeof entry === "object") {
-      return Object.fromEntries(
-        Object.entries(entry).map(([name, item]) => [
-          name,
-          mask(item, inEnvField || ENV_FIELDS.has(name)),
-        ]),
-      );
+      return Object.fromEntries(Object.entries(entry).map(([name, item]) => [name, mask(item)]));
     }
     return entry;
   };
-  return mask(value, typeof value === "string");
+  return mask(value);
 }
 
 // A string JSON-encoded (perhaps more than once) as a string, decoded.

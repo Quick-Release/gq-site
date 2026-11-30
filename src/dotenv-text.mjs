@@ -117,9 +117,10 @@ export function maskDotenv(source) {
   let cursor = 0;
   for (const assignment of dotenvAssignments(source)) {
     parts.push(maskLines(source.slice(cursor, assignment.start)));
+    const text = source.slice(assignment.start, assignment.end);
     parts.push(
-      PUBLIC_ENV_NAMES.has(assignment.name)
-        ? source.slice(assignment.start, assignment.end)
+      PUBLIC_ENV_NAMES.has(assignment.name) && isPlainValue(text)
+        ? text
         : CONVENTIONAL_NAME.test(assignment.name)
           ? `${assignment.name}=${REDACTED_VALUE}`
           : REDACTED_VALUE,
@@ -128,6 +129,18 @@ export function maskDotenv(source) {
   }
   parts.push(maskLines(source.slice(cursor)));
   return parts.join("");
+}
+
+// A configuration value gq may show: one line, nothing after it, and only the
+// characters URLs, hostnames, names and flags use (no `@`, so no
+// `user:password@host`; no `#`, `;` or space, so nothing trails it). Anything
+// else is masked, even under an allowed name.
+const PLAIN_VALUE = /^(?:'[A-Za-z0-9._:/,-]*'|"[A-Za-z0-9._:/,-]*"|[A-Za-z0-9._:/,-]*)[ \t]*$/u;
+
+function isPlainValue(text) {
+  if (/[\r\n]/u.test(text)) return false;
+  const match = ASSIGNMENT_START.exec(text);
+  return Boolean(match) && PLAIN_VALUE.test(text.slice(match[0].length));
 }
 
 // Whole lines that aren't assignments: blank ones and line endings kept,
