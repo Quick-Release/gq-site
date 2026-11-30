@@ -37,7 +37,7 @@ import { redactText } from "../cli/redact.mjs";
 
 import { exportLiveDatabase, runBackup } from "../db/sync.mjs";
 import { createR2Client, s3CredentialsFromToken } from "../r2.mjs";
-import { createPloiServerClient } from "../ploi/server-client.mjs";
+import { createPloiServerClient, ploiEnvText } from "../ploi/server-client.mjs";
 import { sigilloSecrets } from "../sigillo/commands.mjs";
 import { isArtifactsOnly } from "../ci/git-artifacts.mjs";
 import {
@@ -477,7 +477,7 @@ function ploiOperations(client, siteId, clock) {
       const response = await client.request("GET", `${sitePath}/env`, undefined, {
         allowNotFound: true,
       });
-      return String(response?.data ?? response?.env ?? response?.content ?? "");
+      return String(ploiEnvText(response) ?? "");
     },
     deleteSite: () => client.request("DELETE", sitePath, undefined, GONE),
     // Resolves once Ploi neither returns nor lists the deleted site, which

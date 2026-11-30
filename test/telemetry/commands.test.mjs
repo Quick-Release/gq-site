@@ -965,3 +965,81 @@ test("telemetry ploi switches the CMS off after a revocation, without a key, and
   assert.match(registry.ploi.env, /^GQ_TELEMETRY_KEY_ID=''$/mu);
   assert.ok(!registry.ploi.env.includes(seed));
 });
+
+// --- Re-review (#204) ----------------------------------------------------------
+
+const DELIVERED = `${PLOI_ENV}GQ_TELEMETRY_PRIVATE_KEY='old-seed'\nGQ_TELEMETRY_KEY_ID='old-id'\nGQ_TELEMETRY_DISABLED='1'\n`;
+
+function cmsRun(fixture, registry, sigillo) {
+  return (argv) =>
+    fixture.run(argv, {
+      env: { PLOI_API_TOKEN: "ploi-secret" },
+      fetch: registry.fetch,
+      exec: sigillo,
+    });
+}
+
+function assertCmsCleared(env) {
+  assert.match(env, /^GQ_TELEMETRY_DISABLED='1'$/mu);
+  assert.match(env, /^GQ_TELEMETRY_PRIVATE_KEY=''$/mu);
+  assert.match(env, /^GQ_TELEMETRY_KEY_ID=''$/mu);
+  assert.ok(!env.includes("old-seed") && !env.includes("old-id"));
+}
+
+test("telemetry ploi switches the CMS off after a revocation alone, reading neither a seed nor the receiver", async () => {
+  const fixture = await site();
+  const sigillo = fakeSigillo();
+  sigillo.secrets(PLATFORM.env, PLATFORM.projectId).delete("GQ_TELEMETRY_RECEIVER_URL");
+  const registry = fakeRegistry({ ploiEnv: DELIVERED });
+  // Active, its key revoked.
+  registry.sites.set("fixture-site/production", { status: "active", publicKey: null });
+
+  const result = await cmsRun(fixture, registry, sigillo)(["telemetry", "ploi", "production"]);
+
+  assert.equal(result.code, 0, result.stderr);
+  assertCmsCleared(registry.ploi.env);
+  assert.ok(
+    !sigillo.calls.some(({ args }) => args.includes("prod")),
+    "the stage's Sigillo isn't read",
+  );
+});
+
+test("telemetry ploi switches the CMS off while the stage is off, even with its seed gone from Sigillo", async () => {
+  const fixture = await site();
+  const sigillo = fakeSigillo();
+  const registry = fakeRegistry({ ploiEnv: DELIVERED });
+  const run = cmsRun(fixture, registry, sigillo);
+  assert.equal((await run(["telemetry", "provision", "production"])).code, 0);
+  sigillo.secrets("prod").delete(PRIVATE_KEY);
+  assert.equal((await run(["telemetry", "off", "production"])).code, 0);
+
+  const result = await run(["telemetry", "ploi", "production"]);
+
+  assert.equal(result.code, 0, result.stderr);
+  assertCmsCleared(registry.ploi.env);
+});
+
+test("telemetry ploi empties every assignment of the credential: exported, spaced and repeated", async () => {
+  const fixture = await site();
+  const sigillo = fakeSigillo();
+  const registry = fakeRegistry({
+    ploiEnv: [
+      "DB_NAME='fixture'",
+      "export GQ_TELEMETRY_PRIVATE_KEY='old-a'",
+      "GQ_TELEMETRY_PRIVATE_KEY = 'old-b'",
+      "GQ_TELEMETRY_PRIVATE_KEY='old-c'",
+      "  GQ_TELEMETRY_KEY_ID='old-id'",
+      "",
+    ].join("\n"),
+  });
+  registry.sites.set("fixture-site/production", { status: "active", publicKey: null });
+
+  const result = await cmsRun(fixture, registry, sigillo)(["telemetry", "ploi", "production"]);
+
+  assert.equal(result.code, 0, result.stderr);
+  for (const old of ["old-a", "old-b", "old-c", "old-id"]) {
+    assert.ok(!registry.ploi.env.includes(old), old);
+  }
+  assert.match(registry.ploi.env, /^DB_NAME='fixture'$/mu);
+  assert.match(registry.ploi.env, /^GQ_TELEMETRY_DISABLED='1'$/mu);
+});

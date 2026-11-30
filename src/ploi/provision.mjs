@@ -20,7 +20,7 @@ import { updateManifest } from "../manifest/manifest.mjs";
 import { isCommerce } from "../manifest/variant.mjs";
 import { createReporter } from "../cli/reporter.mjs";
 import { findCrontab, wpCronCrontab } from "./crontabs.mjs";
-import { createPloiServerClient } from "./server-client.mjs";
+import { createPloiServerClient, ploiEnvText } from "./server-client.mjs";
 
 const placeholderPattern = /replace-me|replace-with/u;
 // What the storefront's BFF proves itself to GQ eCommerce with: the CMS and
@@ -144,7 +144,7 @@ export async function inspect(client, config, resolveHost) {
     ]);
     state.site = site.data ?? state.site;
     state.repository = repository?.data?.repository ?? null;
-    state.env = env?.data ?? env?.env ?? null;
+    state.env = ploiEnvText(env);
     state.envReady = isEnvReady(state.env, config.database);
     state.deployScript = deployScript.deploy_script ?? "";
     state.certificate =
@@ -341,7 +341,7 @@ export async function applyAction(action, context) {
       const envPath = `/sites/${siteId()}/env`;
       const readEnv = async () => {
         const response = await client.request("GET", envPath, undefined, { allowNotFound: true });
-        return response?.data ?? response?.env ?? null;
+        return ploiEnvText(response);
       };
       const env = state.repository ? await readEnv() : null;
       try {
@@ -425,8 +425,14 @@ export async function applyAction(action, context) {
     }
     case "storefront-proxy-secret": {
       const envPath = `/sites/${siteId()}/env`;
-      const current = await client.request("GET", envPath);
-      const { output, changed } = applyEnv(current?.data ?? current?.env ?? "", {
+      const current = ploiEnvText(await client.request("GET", envPath));
+      // Never a replacement built from nothing: that would wipe the .env.
+      if (current === null) {
+        throw new Error(
+          "gq couldn't read the Ploi site's .env, so it didn't change it; check it in Ploi and run gq ploi provision again.",
+        );
+      }
+      const { output, changed } = applyEnv(current, {
         [STOREFRONT_PROXY_SECRET]: config.storefrontProxySecret,
       });
       if (changed.length > 0) await client.request("PATCH", envPath, { content: output });

@@ -346,3 +346,31 @@ test("ploi api masks secret .env values however they're written, and in a refuse
   assert.ok(!write.stderr.includes("error-sentinel") && !write.stdout.includes("error-sentinel"));
   assert.match(write.stderr, /GQ_TELEMETRY_PRIVATE_KEY=\[redacted\]/u);
 });
+
+test("ploi api masks each secret .env value even right after an empty or odd line", async () => {
+  const fixture = await createFixtureSite();
+  const sentinels = ["seed-a", "pw-b", "salt-c", "secret-d", "token-e"];
+  const fetch = recordingFetch(() => ({
+    content: [
+      "EMPTY=",
+      "GQ_TELEMETRY_PRIVATE_KEY=seed-a",
+      "BLANK=''",
+      "DB_PASSWORD=pw-b",
+      "SPACED= ",
+      "AUTH_SALT='salt-c'",
+      "# NOTE=",
+      "NEXT_SECRET=secret-d",
+      "",
+      "API_TOKEN=token-e",
+    ].join("\n"),
+  }));
+
+  const result = await fixture.run(["ploi", "api", "environment.get-env-from-site"], {
+    env: PLOI_TOKEN,
+    fetch,
+  });
+
+  assert.equal(result.code, 0, result.stderr);
+  for (const sentinel of sentinels) assert.ok(!result.stdout.includes(sentinel), sentinel);
+  assert.match(result.stdout, /EMPTY=\\nGQ_TELEMETRY_PRIVATE_KEY=\[redacted\]/u);
+});

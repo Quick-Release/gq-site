@@ -81,16 +81,20 @@ Ploi site's `.env`, leaving every other line as it is:
 
 | Line                       | Value                                                                                                        |
 | -------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `GQ_TELEMETRY_PRIVATE_KEY` | production's private key, from its Sigillo environment; emptied while it has no registered key               |
+| `GQ_TELEMETRY_PRIVATE_KEY` | production's private key, from its Sigillo environment; emptied while the CMS is switched off                |
 | `GQ_TELEMETRY_KEY_ID`      | its key ID, derived from it. The collector sends nothing when it doesn't match the key; emptied with the key |
 | `GQ_TELEMETRY_SITE_ID`     | `gq.ops.json` `project`. Required: the CMS has no other source for it                                        |
 | `GQ_TELEMETRY_URL`         | the receiver's origin, `GQ_TELEMETRY_RECEIVER_URL` from GQ Platform `ops`                                    |
-| `GQ_TELEMETRY_DISABLED`    | `1` while the stage is switched off in the registry, emptied once it's on again; else absent                 |
+| `GQ_TELEMETRY_DISABLED`    | `1` while the CMS is switched off (see below); emptied once it may send again; else absent                   |
 
-While the registry holds a key, `ploi` refuses, changing nothing, unless the
-key ID of the private key in Sigillo is that key, so it never delivers a stale
-key. After `revoke` it needs no key: it empties the credential lines, and
-still sets the off switch.
+`ploi` switches the CMS off whenever it mustn't send: the stage is off in the
+registry, has no registered key (after `revoke`), or the Site is offboarded.
+It then sets `GQ_TELEMETRY_DISABLED='1'` and empties every assignment of the
+credential, exported, spaced or repeated, and reads neither a seed nor the
+receiver, so nothing missing there can stop it. Otherwise it delivers the
+credential, and refuses, changing nothing, unless the key ID of the private
+key in Sigillo is the registered key, so it never delivers a stale key.
+
 The collector takes the stage from WordPress's environment type. The names
 are defined once, in `src/telemetry/credential.mjs`. The next CMS release
 copies the `.env` into the CMS. It needs the Ploi token, so run it through
@@ -117,7 +121,7 @@ credential. To switch a Site off completely, switch off both stages.
 That is the receiver's half of the per-Site off switch. The Site's own half,
 which stops collection and sending on the CMS (ADR 0016, decision 9), is
 `GQ_TELEMETRY_DISABLED`. `gq telemetry ploi` sets it from the registry's
-status, so the registry stays the one place a stage is switched:
+record, so the registry stays the one place a stage is switched:
 
 ```sh
 gq telemetry off production
@@ -125,8 +129,8 @@ gq sigillo run staging -- gq telemetry ploi production
 pnpm ploi:release
 ```
 
-Switching back on is the same with `on`: `ploi` then empties
-`GQ_TELEMETRY_DISABLED`. Until the release lands, the CMS keeps sending and
+Switching back on is the same with `on`: `ploi` then delivers the credential
+again from Sigillo and empties `GQ_TELEMETRY_DISABLED`. Until the release lands, the CMS keeps sending and
 the receiver rejects it, so nothing is stored either way.
 
 ## Check

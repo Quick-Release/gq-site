@@ -2,6 +2,16 @@ import { ploiErrorDetail } from "./errors.mjs";
 
 const apiOrigin = "https://ploi.io";
 
+// The .env text of a `GET /sites/{site}/env` answer, or null when it holds
+// none. Ploi documents { content }; the live API has answered { data }, so
+// both are read, content first.
+export function ploiEnvText(response) {
+  for (const value of [response?.content, response?.data, response?.env]) {
+    if (typeof value === "string") return value;
+  }
+  return null;
+}
+
 // Minimal Ploi API client scoped to one server, for provisioning and
 // releases. Request bodies may carry secrets
 // (database passwords, .env contents), so they never go through argv and

@@ -7,7 +7,7 @@
 
 import { applyEnv } from "../dotenv-text.mjs";
 import { createReporter } from "../cli/reporter.mjs";
-import { createPloiServerClient } from "./server-client.mjs";
+import { createPloiServerClient, ploiEnvText } from "./server-client.mjs";
 
 // The .env lines S3 Uploads reads; the credentials come from the secret store.
 export function mediaEnv({ accountId, bucket, domain }, { key, secret }) {
@@ -48,7 +48,7 @@ export async function runMedia({ context, parsed, fetch, io, interactive }) {
   });
   const envPath = `/sites/${ops.ploi.siteId}/env`;
   const response = await client.request("GET", envPath);
-  const current = response?.data ?? response?.env;
+  const current = ploiEnvText(response);
   if (typeof current !== "string" || !current.trim()) {
     throw new Error("The Ploi site has no .env yet; run gq ploi provision first.");
   }

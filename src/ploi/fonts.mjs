@@ -16,7 +16,7 @@
 import { applyEnv } from "../dotenv-text.mjs";
 import { createReporter } from "../cli/reporter.mjs";
 import { sigilloProjectSecrets } from "../sigillo/client.mjs";
-import { createPloiServerClient } from "./server-client.mjs";
+import { createPloiServerClient, ploiEnvText } from "./server-client.mjs";
 
 export const GOOGLE_FONTS_KEY = "GETQUICK_GOOGLE_FONTS_API_KEY";
 
@@ -63,7 +63,7 @@ export async function runFonts({ context, parsed, env, exec, fetch, io, interact
   });
   const envPath = `/sites/${ops.ploi.siteId}/env`;
   const response = await client.request("GET", envPath);
-  const current = response?.data ?? response?.env;
+  const current = ploiEnvText(response);
   if (typeof current !== "string" || !current.trim()) {
     throw new Error("The Ploi site has no .env yet; run gq ploi provision first.");
   }

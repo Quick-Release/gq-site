@@ -19,8 +19,8 @@
 
 import { printValue } from "../cli/output.mjs";
 import { createReporter } from "../cli/reporter.mjs";
-import { applyEnv, parseDotenv } from "../dotenv-text.mjs";
-import { createPloiServerClient } from "../ploi/server-client.mjs";
+import { applyEnv, hasAssignment } from "../dotenv-text.mjs";
+import { createPloiServerClient, ploiEnvText } from "../ploi/server-client.mjs";
 import { sigilloSecrets } from "../sigillo/client.mjs";
 import {
   generateCredential,
@@ -258,56 +258,45 @@ async function runPloi({ context, parsed, env, exec, fetch, io, interactive, sta
   });
   const registry = await connectRegistry({ context, env, exec, fetch, io }, siteId);
   const record = await existingRecord(registry, siteId, stage);
-  const receiver = await readFleetSettings({ context, env, exec, io }, [RECEIVER_URL]);
-  const receiverOrigin = httpsOrigin(RECEIVER_URL, receiver[RECEIVER_URL]);
-
   const switchedOff = record.status === "off";
-  // An offboarded Site's CMS may only be cleared: switched off, credential
-  // emptied. It never gets a key again (ADR 0011).
+  // An offboarded Site's CMS may only be cleared. It never gets a key again
+  // (ADR 0011).
   const offboarded = Boolean(ops.offboarded);
   if (offboarded && record.key_id && !switchedOff) {
     throw new Error(
       `${siteId} is offboarded (gq.ops.json offboarded): gq telemetry ploi would give its CMS a working key. Run gq telemetry off ${stage} or revoke ${stage} first; ploi then only clears the CMS.`,
     );
   }
-
-  let credential = null;
-  if (record.key_id && !offboarded) {
-    const secrets = await sigilloSecrets({ context, env, exec }, stage);
-    const privateKey = await readPrivateKey(secrets);
-    if (!privateKey) {
-      throw new Error(
-        `Sigillo ${secrets.name} has no ${TELEMETRY_PRIVATE_KEY} for the registered key ${record.key_id}: run gq telemetry rotate ${stage}.`,
-      );
-    }
-    const keyId = keyIdOfPrivateKey(privateKey);
-    if (keyId !== record.key_id) {
-      throw new Error(
-        `Sigillo ${secrets.name} keeps key ${keyId ?? "that isn't a 32-byte seed"}, not the registered ${record.key_id}: run gq telemetry rotate ${stage}.`,
-      );
-    }
-    credential = { [TELEMETRY_PRIVATE_KEY]: privateKey, [TELEMETRY_KEY_ID]: keyId };
-  }
+  // The CMS mustn't send while the stage is off, has no registered key, or the
+  // Site is offboarded. Clearing it (the off switch set, the credential
+  // emptied) depends on the registry's record alone: it reads neither a seed
+  // nor the receiver, so nothing missing there can stop it.
+  const clearing = switchedOff || !record.key_id || offboarded;
+  const delivery = clearing
+    ? null
+    : await deliverySettings({ context, env, exec, io, stage, record });
 
   const ui = createReporter(io, interactive);
   ui.intro(`Ploi .env · Plugin telemetry ${siteId} ${stage}`);
   const envPath = `/sites/${ops.ploi.siteId}/env`;
-  const response = await client.request("GET", envPath);
-  // Ploi documents { content }; the live API has answered { data }, which every
-  // other gq command reads, so both are accepted.
-  const current = response?.content ?? response?.data;
-  if (typeof current !== "string" || !current.trim()) {
+  const current = ploiEnvText(await client.request("GET", envPath));
+  if (current === null || !current.trim()) {
     throw new Error("The Ploi site has no .env yet; run gq ploi provision first.");
   }
-  const present = parseDotenv(current);
-  const lines = {
-    ...(credential ?? emptied(present, [TELEMETRY_PRIVATE_KEY, TELEMETRY_KEY_ID])),
-    [TELEMETRY_SITE_ID]: siteId,
-    [TELEMETRY_URL]: receiverOrigin,
-    ...(switchedOff ? { [TELEMETRY_DISABLED]: "1" } : emptied(present, [TELEMETRY_DISABLED])),
-  };
+  const lines = clearing
+    ? {
+        ...emptied(current, [TELEMETRY_PRIVATE_KEY, TELEMETRY_KEY_ID]),
+        [TELEMETRY_DISABLED]: "1",
+      }
+    : {
+        [TELEMETRY_PRIVATE_KEY]: delivery.privateKey,
+        [TELEMETRY_KEY_ID]: delivery.keyId,
+        [TELEMETRY_SITE_ID]: siteId,
+        [TELEMETRY_URL]: delivery.receiverOrigin,
+        ...emptied(current, [TELEMETRY_DISABLED]),
+      };
+  const state = clearing ? "switched off, no key" : `key ${delivery.keyId}, switched on`;
   const { output, changed } = applyEnv(current, lines);
-  const state = `${credential ? `key ${credential[TELEMETRY_KEY_ID]}` : "no key"}, ${switchedOff ? "switched off" : "switched on"}`;
   if (changed.length === 0) {
     ui.outro(`The Ploi .env already has ${siteId} ${stage}'s telemetry settings: ${state}.`);
     return 0;
@@ -334,8 +323,30 @@ async function runPloi({ context, parsed, env, exec, fetch, io, interactive, sta
   return 0;
 }
 
-// Empty values for those of `names` the .env sets to something, so a line is
-// cleared where it exists and never added where it doesn't.
-function emptied(present, names) {
-  return Object.fromEntries(names.filter((name) => present[name]).map((name) => [name, ""]));
+// What a CMS that may send gets: production's private key from Sigillo, its
+// derived key ID, which must be the registered one, and the receiver's origin.
+async function deliverySettings({ context, env, exec, io, stage, record }) {
+  const secrets = await sigilloSecrets({ context, env, exec }, stage);
+  const privateKey = await readPrivateKey(secrets);
+  if (!privateKey) {
+    throw new Error(
+      `Sigillo ${secrets.name} has no ${TELEMETRY_PRIVATE_KEY} for the registered key ${record.key_id}: run gq telemetry rotate ${stage}.`,
+    );
+  }
+  const keyId = keyIdOfPrivateKey(privateKey);
+  if (keyId !== record.key_id) {
+    throw new Error(
+      `Sigillo ${secrets.name} keeps key ${keyId ?? "that isn't a 32-byte seed"}, not the registered ${record.key_id}: run gq telemetry rotate ${stage}.`,
+    );
+  }
+  const receiver = await readFleetSettings({ context, env, exec, io }, [RECEIVER_URL]);
+  return { privateKey, keyId, receiverOrigin: httpsOrigin(RECEIVER_URL, receiver[RECEIVER_URL]) };
+}
+
+// Empty values for those of `names` the .env assigns anywhere (exported,
+// spaced or repeated), so every such line is cleared and none is added.
+function emptied(source, names) {
+  return Object.fromEntries(
+    names.filter((name) => hasAssignment(source, name)).map((name) => [name, ""]),
+  );
 }

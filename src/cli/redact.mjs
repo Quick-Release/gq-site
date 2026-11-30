@@ -47,11 +47,13 @@ export function redactText(text) {
 }
 
 // `NAME=value` assignments (a .env's lines, or one quoted in an error) whose
-// name is a secret's: the value is masked, the name kept. Spaces around `=`,
+// name is a secret's: the value is masked, the name kept. Spaces and tabs
+// around `=` (never a line break, so an empty `NAME=` never swallows the next
+// line's name),
 // any case, `export`, and a quoted value spanning several lines (a PEM key)
 // are all matched; an unquoted value ends at whitespace.
 const ASSIGNMENT =
-  /(^|[\s;:(,])((?:export\s+)?)([A-Za-z_][A-Za-z0-9_]*)(\s*=\s*)("(?:[^"\\]|\\.)*"|'[^']*'|[^\s'",;)]*)/gu;
+  /(^|[\s;:(,])((?:export[ \t]+)?)([A-Za-z_][A-Za-z0-9_]*)([ \t]*=[ \t]*)("(?:[^"\\]|\\.)*"|'[^']*'|[^\s'",;)]*)/gu;
 
 function redactDotenvValues(text) {
   return text.replace(ASSIGNMENT, (match, before, exported, name, equals) =>

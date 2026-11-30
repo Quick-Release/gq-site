@@ -25,7 +25,7 @@ import { MINIMUM_SECRET_LENGTH } from "../frontend/commands.mjs";
 import { CMS_CONSENT_READ_TOKEN, CONSENT_READ_TOKEN } from "../frontend/consent.mjs";
 import { refuseOnCommerce } from "../manifest/variant.mjs";
 import { findCrontab, retryCrontab } from "./crontabs.mjs";
-import { createPloiServerClient } from "./server-client.mjs";
+import { createPloiServerClient, ploiEnvText } from "./server-client.mjs";
 
 export { RETRY_COMMAND, retryCrontab } from "./crontabs.mjs";
 
@@ -42,7 +42,7 @@ export async function inspectCmsEvents({ ops, token, secret, consentToken, fetch
   const client = createPloiServerClient({ token, serverId: ops.ploi.serverId, fetch });
   const sitePath = `/sites/${ops.ploi.siteId}`;
   const response = await client.request("GET", `${sitePath}/env`);
-  const current = response?.data ?? response?.env;
+  const current = ploiEnvText(response);
   if (typeof current !== "string" || !current.trim()) {
     throw new Error("The Ploi site has no .env yet; run gq ploi provision first.");
   }

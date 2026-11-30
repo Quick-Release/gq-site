@@ -72,6 +72,9 @@ function fakeProviders({
   state: overrides = {},
   deployResult = `FIXTURE_DEPLOY_STATUS=success SHA=${SHA}`,
   archived = false,
+  // How GET .env answers: Ploi documents `content`; the live API has
+  // answered `data`.
+  envField = "data",
 } = {}) {
   const site = {
     id: 34,
@@ -113,7 +116,7 @@ function fakeProviders({
       case "GET /sites/34/repository":
         return { data: { repository: state.repository } };
       case "GET /sites/34/env":
-        return { data: state.env };
+        return { [envField]: state.env };
       case "PATCH /sites/34/env":
         state.env = data.content;
         return {};
@@ -1012,4 +1015,18 @@ test("the Ploi workflows reject options they don't take", async () => {
   const result = await fixture.run(["ploi", "media", "--yes"]);
   assert.equal(result.code, 1);
   assert.equal(result.stderr, "gq: --yes is not valid for ploi media.\n");
+});
+
+test("ploi fonts reads the .env in the shape Ploi documents, { content }", async () => {
+  const fixture = await fontsSite();
+  const { fetch, state } = fakeProviders({ envField: "content" });
+
+  const result = await fixture.run(["ploi", "fonts"], {
+    env: { PLOI_API_TOKEN: "ploi-secret" },
+    fetch,
+    exec: fakeRegistry(),
+  });
+
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(state.env, `${READY_ENV}GETQUICK_GOOGLE_FONTS_API_KEY='${FONTS_KEY_VALUE}'\n`);
 });
