@@ -189,7 +189,7 @@ test("reports drift without touching the site's system user", async () => {
 
 test("writes the .env before creating the database, with matching credentials", async () => {
   const client = fakeClient({ lists: {}, gets: {} });
-  const state = { site: { id: 10 }, envStatus: "missing" };
+  const state = { site: { id: 10 } };
   await applyAction({ id: "database" }, { client, config, state });
 
   assert.deepEqual(
@@ -289,15 +289,16 @@ test("recreates the database user with the password written to the .env", async 
   let users = [{ id: 7, user: "larkspur_staging" }];
   const writes = [];
   const client = {
-    async request(method, path, body) {
+    async request(method, path, body, { allowNotFound = false } = {}) {
+      // Ploi's 404: the site has no .env yet.
+      if (method === "GET" && path === "/sites/10/env") return allowNotFound ? null : {};
       writes.push({ method, path, body });
       if (method === "GET") return { data: users };
       if (method === "DELETE") users = [];
       return {};
     },
   };
-  // Ploi answered 404 for the site's .env: it is written from the template.
-  const state = { site: { id: 10 }, database: { id: 5 }, envStatus: "missing" };
+  const state = { site: { id: 10 }, database: { id: 5 } };
   await applyAction({ id: "database-credentials" }, { client, config, state, pollMs: 1 });
 
   const envWrite = writes.find((write) => write.method === "PATCH");
@@ -399,7 +400,8 @@ test("a generated database password never reaches output, even in Ploi's refusal
   await withSecretScope(async () => {
     let password;
     const client = {
-      async request(method, path, body) {
+      async request(method, path, body, { allowNotFound = false } = {}) {
+        if (method === "GET" && path === "/sites/10/env") return allowNotFound ? null : {};
         if (method === "POST" && path === "/databases") {
           password = body.password;
           throw new Error(
@@ -466,13 +468,18 @@ test("a .env is ready by its parsed DB_NAME, however it is quoted", () => {
     "DB_NAME='larkspur_staging'",
     'DB_NAME="larkspur_staging"',
     "DB_NAME=larkspur_staging",
-    "export DB_NAME = larkspur_staging",
+    "export DB_NAME=larkspur_staging # the site's",
+    "DB_NAME='old'\nDB_NAME='larkspur_staging'",
   ]) {
     assert.ok(isEnvReady(`${line}\nAUTH_KEY='salt'\n`, "larkspur_staging"), line);
   }
   assert.ok(!isEnvReady("# DB_NAME='larkspur_staging'\nAUTH_KEY='salt'\n", "larkspur_staging"));
-  // The CMS's loader is immutable: the first assignment of a name wins.
-  assert.ok(!isEnvReady("DB_NAME='old'\nDB_NAME='larkspur_staging'\n", "larkspur_staging"));
+  // phpdotenv's immutable writer still lets a file's later assignment win.
+  assert.ok(!isEnvReady("DB_NAME='larkspur_staging'\nDB_NAME='old'\n", "larkspur_staging"));
+  assert.ok(
+    !isEnvReady("DB_NAME = larkspur_staging\n", "larkspur_staging"),
+    "not a .env gq may edit",
+  );
 });
 
 test("never removes the git repository without a readable .env to restore, or Ploi's 404", async () => {
@@ -545,4 +552,46 @@ test("the switch to custom deployments restores the .env even when the read afte
   ).catch(() => {});
   assert.ok(ploi.writes.includes("PATCH /sites/10/env"));
   assert.equal(ploi.env, "DB_NAME='larkspur_staging'\n");
+});
+
+test("a database step re-reads the .env just before writing it, never trusting inspection", async () => {
+  const writes = [];
+  const client = {
+    async request(method, path, body) {
+      if (method === "GET" && path === "/sites/10/env") return { content: "CUSTOM='kept'\n" };
+      if (method === "GET") return { data: [] };
+      writes.push({ method, path, body });
+      return { data: {} };
+    },
+  };
+  // Inspection saw Ploi's 404; a .env has appeared since.
+  const state = { site: { id: 10 }, database: { id: 5 }, envStatus: "missing" };
+  await applyAction({ id: "database-credentials" }, { client, config, state, pollMs: 1 });
+  const env = writes.find(({ path }) => path === "/sites/10/env").body.content;
+  assert.match(env, /^CUSTOM='kept'$/mu);
+});
+
+test("repair generates only WordPress's salts, never touching another placeholder-looking value", async () => {
+  const existing = [
+    "DB_NAME='old'",
+    "GQ_TELEMETRY_PRIVATE_KEY='replace-me'",
+    "GQ_TELEMETRY_PRIVATE_KEY='valid-later-seed'",
+    "AUTH_KEY='replace-me'",
+    "",
+  ].join("\n");
+  const writes = [];
+  const client = {
+    async request(method, path, body) {
+      if (method === "GET" && path === "/sites/10/env") return { content: existing };
+      if (method === "GET") return { data: [] };
+      writes.push({ method, path, body });
+      return { data: {} };
+    },
+  };
+  const state = { site: { id: 10 }, database: { id: 5 } };
+  await applyAction({ id: "database-credentials" }, { client, config, state, pollMs: 1 });
+  const env = writes.find(({ path }) => path === "/sites/10/env").body.content;
+  assert.match(env, /^GQ_TELEMETRY_PRIVATE_KEY='valid-later-seed'$/mu);
+  assert.match(env, /^GQ_TELEMETRY_PRIVATE_KEY='replace-me'$/mu, "left as it was");
+  assert.doesNotMatch(env, /^AUTH_KEY='replace-me'$/mu);
 });

@@ -16,7 +16,7 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { registerSecret } from "../cli/secret-output.mjs";
-import { applyEnv, dotenvAssignments, isParseableDotenv, parseDotenv } from "../dotenv-text.mjs";
+import { applyEnv, isParseableDotenv, parseDotenv } from "../dotenv-text.mjs";
 import { updateManifest } from "../manifest/manifest.mjs";
 import { isCommerce } from "../manifest/variant.mjs";
 import { createReporter } from "../cli/reporter.mjs";
@@ -86,26 +86,41 @@ export function renderEnv(
   return env;
 }
 
-// Ready when its parsed DB_NAME is the database, however it is quoted, and no
-// value is still a template placeholder.
+// Ready when it's a .env gq may edit, its DB_NAME (as the CMS reads it: the
+// last assignment, an inline comment dropped) is the database, and no value
+// the CMS would load is still a template placeholder.
 export function isEnvReady(env, database) {
-  if (typeof env !== "string") return false;
-  const assignments = dotenvAssignments(env);
+  if (!isParseableDotenv(env)) return false;
+  const values = parseDotenv(env);
   return (
-    parseDotenv(env).DB_NAME === database &&
-    !assignments.some(({ value }) => placeholderPattern.test(value))
+    values.DB_NAME === database &&
+    !Object.values(values).some((value) => placeholderPattern.test(value))
   );
 }
 
-// The site .env with the database's credentials set in place, and any salt
-// still a template placeholder generated, every other line kept (custom
-// settings, GQ_TELEMETRY_*). For a readable .env; only a confirmed-missing
-// one is written from the template.
+// WordPress's salts: the only values repair ever generates.
+const WORDPRESS_SALTS = Object.freeze([
+  "AUTH_KEY",
+  "SECURE_AUTH_KEY",
+  "LOGGED_IN_KEY",
+  "NONCE_KEY",
+  "AUTH_SALT",
+  "SECURE_AUTH_SALT",
+  "LOGGED_IN_SALT",
+  "NONCE_SALT",
+]);
+
+// The site .env with the database's credentials set in place, and any of
+// WordPress's salts still a template placeholder generated, every other line
+// kept (custom settings, GQ_TELEMETRY_*). For a .env gq may edit; only a
+// confirmed-missing one is written from the template.
 export function repairEnv(current, { database, password, secret = generatedSalt }) {
+  const values = parseDotenv(current);
   const salts = Object.fromEntries(
-    dotenvAssignments(current)
-      .filter(({ name, value }) => /(?:KEY|SALT)$/u.test(name) && placeholderPattern.test(value))
-      .map(({ name }) => [name, secret()]),
+    WORDPRESS_SALTS.filter((name) => placeholderPattern.test(values[name] ?? "")).map((name) => [
+      name,
+      secret(),
+    ]),
   );
   const { output } = applyEnv(current, {
     DB_NAME: database,
@@ -113,9 +128,9 @@ export function repairEnv(current, { database, password, secret = generatedSalt 
     DB_PASSWORD: password,
     ...salts,
   });
-  if (dotenvAssignments(output).some(({ value }) => placeholderPattern.test(value))) {
+  if (Object.values(parseDotenv(output)).some((value) => placeholderPattern.test(value))) {
     throw new Error(
-      "The site .env still has template placeholders gq can't fill; check it in Ploi.",
+      "The site .env still has template placeholders gq won't fill: fix the .env by hand in Ploi, then re-run.",
     );
   }
   return output;
@@ -127,24 +142,22 @@ function generatedSalt() {
   return salt;
 }
 
-// The .env a database step writes: the existing one repaired when Ploi gives
-// a readable one, else, after Ploi's 404 only, the template rendered. A step
-// on a site this run made reads the .env first, as inspect() would have; an
-// answer that isn't a .env stops it before anything is written.
+// The .env a database step writes, built from a read made just before (never
+// inspection's): the existing one repaired when Ploi gives one gq may edit,
+// else, after Ploi's 404 only, the template rendered. Any other answer stops
+// the step before anything is written.
 async function databaseEnv(config, state, password, { client, siteId }) {
-  if (state.envStatus === undefined) {
-    const answer = ploiEnvAnswer(
-      await client.request("GET", `/sites/${siteId}/env`, undefined, { allowNotFound: true }),
-    );
-    state.env = answer.text;
-    state.envStatus = answer.status;
+  const answer = ploiEnvAnswer(
+    await client.request("GET", `/sites/${siteId}/env`, undefined, { allowNotFound: true }),
+  );
+  state.env = answer.text;
+  state.envStatus = answer.status;
+  if (answer.status === "present") {
+    return repairEnv(answer.text, { database: config.database, password });
   }
-  if (state.envStatus === "present" && typeof state.env === "string") {
-    return repairEnv(state.env, { database: config.database, password });
-  }
-  if (state.envStatus !== "missing") {
+  if (answer.status !== "missing") {
     throw new Error(
-      "gq couldn't read the site .env (Ploi's answer isn't one), so it didn't write one: check the .env in Ploi, then re-run.",
+      "gq couldn't read the site .env (Ploi's answer isn't one gq may edit), so it didn't write one: fix the .env by hand in Ploi, then re-run.",
     );
   }
   return renderEnv(config.envTemplate, {

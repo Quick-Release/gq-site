@@ -1019,16 +1019,15 @@ test("telemetry ploi switches the CMS off while the stage is off, even with its 
   assertCmsCleared(registry.ploi.env);
 });
 
-test("telemetry ploi empties every assignment of the credential: exported, spaced and repeated", async () => {
+test("telemetry ploi empties every assignment of the credential, exported and repeated", async () => {
   const fixture = await site();
   const sigillo = fakeSigillo();
   const registry = fakeRegistry({
     ploiEnv: [
       "DB_NAME='fixture'",
       "export GQ_TELEMETRY_PRIVATE_KEY='old-a'",
-      "GQ_TELEMETRY_PRIVATE_KEY = 'old-b'",
       "GQ_TELEMETRY_PRIVATE_KEY='old-c'",
-      "  GQ_TELEMETRY_KEY_ID='old-id'",
+      "GQ_TELEMETRY_KEY_ID=old-id # a comment",
       "",
     ].join("\n"),
   });
@@ -1037,11 +1036,44 @@ test("telemetry ploi empties every assignment of the credential: exported, space
   const result = await cmsRun(fixture, registry, sigillo)(["telemetry", "ploi", "production"]);
 
   assert.equal(result.code, 0, result.stderr);
-  for (const old of ["old-a", "old-b", "old-c", "old-id"]) {
-    assert.ok(!registry.ploi.env.includes(old), old);
-  }
+  for (const old of ["old-a", "old-c", "old-id"]) assert.ok(!registry.ploi.env.includes(old), old);
   assert.match(registry.ploi.env, /^DB_NAME='fixture'$/mu);
   assert.match(registry.ploi.env, /^GQ_TELEMETRY_DISABLED='1'$/mu);
+});
+
+test("telemetry ploi refuses to edit a .env with any line outside the strict form, changing nothing", async () => {
+  const fixture = await site();
+  const sigillo = fakeSigillo();
+  for (const line of [
+    "GQ_TELEMETRY_PRIVATE_KEY = 'spaced'",
+    "  GQ_TELEMETRY_KEY_ID='indented'",
+    'NOTES.VALUE="dotted"',
+    '"QUOTED"=x',
+    "OPEN='unterminated",
+    "SPACED=has space",
+    "lower_case=x",
+    "Permission denied",
+  ]) {
+    const ploiEnv = `DB_NAME='fixture'\n${line}\n`;
+    const registry = fakeRegistry({ ploiEnv });
+    registry.sites.set("fixture-site/production", { status: "off", publicKey: null });
+    const result = await cmsRun(fixture, registry, sigillo)(["telemetry", "ploi", "production"]);
+    assert.equal(result.code, 1, line);
+    assert.match(result.stderr, /fix the \.env by hand in Ploi/u, line);
+    assert.equal(registry.ploi.env, ploiEnv, line);
+  }
+});
+
+test("telemetry ploi keeps a .env's trailing blank lines when it appends", async () => {
+  const fixture = await site();
+  const sigillo = fakeSigillo();
+  const registry = fakeRegistry({ ploiEnv: "DB_NAME='fixture'\n\n\n" });
+  registry.sites.set("fixture-site/production", { status: "off", publicKey: null });
+
+  const result = await cmsRun(fixture, registry, sigillo)(["telemetry", "ploi", "production"]);
+
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(registry.ploi.env, "DB_NAME='fixture'\n\n\nGQ_TELEMETRY_DISABLED='1'\n");
 });
 
 test("telemetry ploi sets the off switch as its own line, never inside another value's quoted lines", async () => {
@@ -1060,20 +1092,6 @@ test("telemetry ploi sets the off switch as its own line, never inside another v
 });
 
 // --- Round 4 ---------------------------------------------------------------------
-
-test("telemetry ploi reads names as the CMS does, dotted ones included, so a line inside their value is never edited", async () => {
-  const fixture = await site();
-  const sigillo = fakeSigillo();
-  const notes = 'NOTES.VALUE="first\nGQ_TELEMETRY_DISABLED=0\nlast"';
-  const registry = fakeRegistry({ ploiEnv: `DB_NAME='fixture'\n${notes}\n` });
-  registry.sites.set("fixture-site/production", { status: "off", publicKey: null });
-
-  const result = await cmsRun(fixture, registry, sigillo)(["telemetry", "ploi", "production"]);
-
-  assert.equal(result.code, 0, result.stderr);
-  assert.ok(registry.ploi.env.includes(notes), "the dotted name's value is left as it was");
-  assert.match(registry.ploi.env, /\nGQ_TELEMETRY_DISABLED='1'\n$/u);
-});
 
 test("telemetry ploi keeps a .env's line endings, bare CR included", async () => {
   const fixture = await site();

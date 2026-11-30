@@ -122,11 +122,12 @@ value of any URL query parameter whose name has the word token, key, secret or
 signature, such as the `token` in a site's `deploy_webhook_url`. Booleans and
 nulls stay. The other `ploi` and `cloudflare` commands print only selected,
 non-secret fields.
-A Site's `.env` in an `environment.*` operation's response or request is
-printed as variable names only, `NAME=[redacted]`, never a value, comment or
-other line; a JSON property whose name couldn't be a variable's isn't printed.
-A `.env` write prints only that it succeeded, and a failed `.env` request only
-its HTTP status. Malformed `--data` is reported without echoing it. Every
+A Site's `.env` never reaches the terminal. `environment.get-env-from-site`
+prints only how many assignments the `.env` has, and
+`environment.update-env-from-site` only that it succeeded; their `--dry-run`
+shows the method and path only, and both refuse `--all`, `--query` and
+paging. A failed `.env` request shows only its HTTP status. View the `.env`
+in the Ploi dashboard. Malformed `--data` is reported without echoing it. Every
 secret value a command has read from Sigillo or made, such as a telemetry
 key, is replaced with `[redacted]` in anything `gq` prints.
 The `cloudflare accounts|zones|zone|dns` commands are read-only.

@@ -167,13 +167,17 @@ After [generating or adopting a site](sites.md) and
   the WP-Cron crontab and the Let's Encrypt certificate. `--dry-run` only
   reports the plan and the drift; applying asks first in a terminal and needs
   `--yes` elsewhere. It records a newly found site ID in `gq.ops.json`.
-- It never loses the site `.env`. It writes one from the template only when
-  Ploi answers that the site has none (404). A `.env` it reads is repaired in
-  place: the database steps set `DB_NAME`, `DB_USER` and `DB_PASSWORD` (and
-  generate any salt still a placeholder) and keep every other line, telemetry
-  settings included. Any other answer, empty or not a `.env` (such as
-  "Permission denied"), is the warning `env-unreadable`, and nothing that
-  would write the `.env` runs. Switching from git to custom deployments
+- It never loses the site `.env`. Each step that writes it reads it again
+  just before. It writes one from the template only when Ploi answers that
+  the site has none (404). A `.env` it reads is repaired in place: the
+  database steps set `DB_NAME`, `DB_USER` and `DB_PASSWORD` (and generate any
+  of WordPress's eight salts still a placeholder) and keep every other line,
+  telemetry settings included. gq edits only a `.env` in a strict form
+  (`NAME=value` lines, `#` comments, blank lines); any other `.env`, empty or
+  not a `.env` at all (such as "Permission denied"), is the warning
+  `env-unreadable`, to fix by hand, and nothing that would write the `.env`
+  runs. A value is read as the CMS reads it: the last assignment of a name
+  wins, and an inline ` # comment` is dropped. Switching from git to custom deployments
   removes the repository only after reading the `.env` it restores, or after
   Ploi's 404.
 - The WP-Cron crontab runs WordPress's due scheduled events every minute as

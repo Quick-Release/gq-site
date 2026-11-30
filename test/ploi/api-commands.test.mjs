@@ -286,16 +286,7 @@ test("ploi api redacts secret values in a .env it prints, keeping every other li
   assert.equal(result.code, 0, result.stderr);
   assert.ok(!result.stdout.includes(seed) && !result.stderr.includes(seed));
   assert.doesNotMatch(result.stdout, /hunter2|pepper/u);
-  assert.equal(
-    JSON.parse(result.stdout).content,
-    [
-      "WP_HOME=[redacted]",
-      "GQ_TELEMETRY_PRIVATE_KEY=[redacted]",
-      "DB_PASSWORD=[redacted]",
-      "AUTH_SALT=[redacted]",
-      "GQ_TELEMETRY_SITE_ID=[redacted]",
-    ].join("\n"),
-  );
+  assertSummaryOnly(result);
 });
 
 test("ploi api masks secret .env values however they're written, and in a refused request's errors", async () => {
@@ -318,8 +309,7 @@ test("ploi api masks secret .env values however they're written, and in a refuse
   });
   assert.equal(read.code, 0, read.stderr);
   for (const sentinel of sentinels) assert.ok(!read.stdout.includes(sentinel), sentinel);
-  assert.match(read.stdout, /WP_HOME=\[redacted\]/u);
-  assert.match(read.stdout, /GQ_TELEMETRY_SITE_ID=\[redacted\]/u);
+  assertSummaryOnly(read);
 
   const refused = recordingFetch(() =>
     json(
@@ -382,7 +372,7 @@ test("ploi api masks each secret .env value even right after an empty or odd lin
 
   assert.equal(result.code, 0, result.stderr);
   for (const sentinel of sentinels) assert.ok(!result.stdout.includes(sentinel), sentinel);
-  assert.match(result.stdout, /EMPTY=\[redacted\]\\nGQ_TELEMETRY_PRIVATE_KEY=\[redacted\]/u);
+  assertSummaryOnly(result);
 });
 
 // --- Default-deny .env output (re-review #204) ---------------------------------
@@ -394,6 +384,16 @@ async function printedEnv(fixture, answer) {
   });
   assert.equal(result.code, 0, result.stderr);
   return result;
+}
+
+// What a .env read prints: one fixed line, never a name, value or other text.
+function assertSummaryOnly(result) {
+  const printed = JSON.parse(result.stdout);
+  assert.deepEqual(Object.keys(printed), ["operation", "summary"]);
+  assert.match(
+    printed.summary,
+    /^The \.env has \d+ assignments?; view it in the Ploi dashboard\.$/u,
+  );
 }
 
 test("ploi api prints a .env's values only for non-secret names, whatever surrounds the seed", async () => {
@@ -417,8 +417,7 @@ test("ploi api prints a .env's values only for non-secret names, whatever surrou
     content:
       "WP_HOME='https://admin.example.test'\nGQ_TELEMETRY_SITE_ID='fixture'\nMODE=production\n",
   });
-  const printed = JSON.parse(kept.stdout).content;
-  assert.equal(printed, "WP_HOME=[redacted]\nGQ_TELEMETRY_SITE_ID=[redacted]\nMODE=[redacted]");
+  assertSummaryOnly(kept);
 });
 
 test("ploi api never prints the seed, for any text around it (seeded property test)", async () => {
@@ -515,8 +514,7 @@ test("ploi api shows an allowed name's value only when it's one plain value on i
     content:
       "WP_HOME='https://admin.example.test'\nGRAPHQL_CORS_ORIGINS=https://a.test,https://b.test\n",
   });
-  const printed = JSON.parse(plain.stdout).content;
-  assert.equal(printed, "WP_HOME=[redacted]\nGRAPHQL_CORS_ORIGINS=[redacted]");
+  assertSummaryOnly(plain);
 });
 
 // --- Round 4: names only -------------------------------------------------------
@@ -538,8 +536,7 @@ test("ploi api prints a .env's variable names only, never a value or a line that
     [base64Seed]: "y",
   });
 
-  const printed = JSON.parse(result.stdout);
-  assert.equal(printed.content, "WP_HOME=[redacted]\nNOTES.VALUE=[redacted]");
+  assertSummaryOnly(result);
   for (const seed of [base64Seed.slice(0, -1), keySeed, "admin.example.test", "dotted"]) {
     assert.ok(!result.stdout.includes(seed), seed);
   }
@@ -590,7 +587,61 @@ test("ploi api never prints a name that could be a secret, nor a number value", 
   for (const secret of [jwt, hex, upper, underscored, "1234567890"]) {
     assert.ok(!result.stdout.includes(secret), secret);
   }
-  const printed = JSON.parse(result.stdout);
-  assert.equal(printed.content, "WP_HOME=[redacted]\nDEBUG=[redacted]");
-  assert.equal(printed.count, "[redacted]");
+  assertSummaryOnly(result);
+});
+
+// --- Round 5: no .env content at all -------------------------------------------
+
+test("ploi api prints only a fixed summary of a .env, even for a name built from a seed", async () => {
+  const fixture = await createFixtureSite();
+  const seed = "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVowMTIzNDU2";
+  const result = await printedEnv(fixture, { content: `NOTES_${seed}==\nWP_HOME=x\n` });
+  assert.ok(!result.stdout.includes(seed));
+  assertSummaryOnly(result);
+});
+
+test("ploi api refuses --all and --query for .env operations, before any request", async () => {
+  const fixture = await createFixtureSite();
+  const seed = "query-seed-0123456789";
+  for (const extra of [["--all"], ["--query", `content=${seed}`]]) {
+    const fetch = recordingFetch(() =>
+      json(
+        {
+          message: `bad ${seed}`,
+          links: { next: `https://ploi.io/api/servers/12/sites/34/env?page=2&s=${seed}` },
+        },
+        422,
+      ),
+    );
+    const result = await fixture.run(["ploi", "api", "environment.get-env-from-site", ...extra], {
+      env: PLOI_TOKEN,
+      fetch,
+    });
+    assert.equal(result.code, 1, extra.join(" "));
+    assert.match(result.stderr, /environment\.\* operations take no --all or --query/u);
+    assert.equal(fetch.requests.length, 0);
+    assert.ok(!result.stderr.includes(seed) && !result.stdout.includes(seed));
+  }
+});
+
+test("ploi api --dry-run of a .env operation shows the method and path only", async () => {
+  const fixture = await createFixtureSite();
+  const seed = "dry-run-seed-0123456789";
+  const result = await fixture.run(
+    [
+      "ploi",
+      "api",
+      "environment.update-env-from-site",
+      "--data",
+      JSON.stringify({ content: `X=${seed}` }),
+      "--dry-run",
+    ],
+    { env: PLOI_TOKEN },
+  );
+  assert.equal(result.code, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), {
+    operation: "environment.update-env-from-site",
+    method: "PATCH",
+    path: "/api/servers/12/sites/34/env",
+  });
 });

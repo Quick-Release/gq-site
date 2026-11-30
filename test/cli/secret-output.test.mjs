@@ -143,3 +143,16 @@ test("a write held back entirely still calls its callback", async () => {
     assert.ok(called);
   });
 });
+
+test("a secret that ends with its own beginning never leaks across two writes", async () => {
+  const seed = "abab12ab-0123456789ab";
+  await withSecretScope(async () => {
+    const out = sink();
+    const stream = redactingStream(out);
+    registerSecret(seed);
+    stream.write(`Q ${seed}`);
+    stream.write("\n");
+    stream.flushRedacted();
+    assert.equal(out.text(), "Q [redacted]\n");
+  });
+});

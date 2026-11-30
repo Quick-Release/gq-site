@@ -1040,7 +1040,7 @@ test("ploi fonts, media and events never write over an answer that isn't a .env"
   ]) {
     const { fetch, state } = fakeProviders({
       envField: "content",
-      state: { env: "Permission denied" },
+      state: { env: "A = 1\n" },
     });
     const result = await fixture.run(command, {
       env: {
@@ -1055,7 +1055,7 @@ test("ploi fonts, media and events never write over an answer that isn't a .env"
     });
     assert.equal(result.code, 1, command.join(" "));
     assert.match(result.stderr, /couldn't read the Ploi site's \.env/u, command.join(" "));
-    assert.equal(state.env, "Permission denied");
+    assert.equal(state.env, "A = 1\n");
     assert.ok(!fetch.requests.some(({ method }) => method === "PATCH"), command.join(" "));
   }
 });

@@ -1,15 +1,14 @@
 import { envFailure, isEnvPath, ploiErrorDetail } from "./errors.mjs";
 
-import { isParseableDotenv } from "../dotenv-text.mjs";
+import { isParseableDotenv, NOT_EDITABLE_ENV } from "../dotenv-text.mjs";
 
 const apiOrigin = "https://ploi.io";
 
 // The .env text of a `GET /sites/{site}/env` answer, or null when it holds
 // none. Ploi documents { content }; the live API has answered { data }, so
 // both are read, content first.
-// The message for a .env gq read but couldn't parse, and so never changes.
-export const UNREADABLE_ENV =
-  "gq couldn't read the Ploi site's .env (Ploi's answer isn't one), so it didn't change it: check the .env in Ploi, then re-run.";
+// The message for a .env gq read but may not edit, and so never changes.
+export const UNREADABLE_ENV = NOT_EDITABLE_ENV;
 
 // What a `GET /sites/{site}/env` answer (asked with allowNotFound) says:
 // "missing" only for Ploi's 404; "present" only for text that parses as a

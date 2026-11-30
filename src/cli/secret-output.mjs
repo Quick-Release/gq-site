@@ -135,8 +135,12 @@ export function redactingStream(stream) {
           if (typeof chunk !== "string" && !(chunk instanceof Uint8Array)) {
             return target.write(chunk, ...rest);
           }
-          const text =
-            pending + (typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8"));
+          // Whole secrets are masked first, then the longest end that could
+          // still start one is held back: a secret that ends with its own
+          // beginning can't leave its body out ahead of the held tail.
+          const text = redactKnownSecrets(
+            pending + (typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8")),
+          );
           const held = pendingPrefixLength(text);
           pending = text.slice(text.length - held);
           return emit(text.slice(0, text.length - held), rest);

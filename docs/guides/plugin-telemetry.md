@@ -108,9 +108,19 @@ gives its HTTP status, never its answer, which may repeat the `.env`.
 the Site is live, so `ploi` delivers production only and refuses `staging`
 before it reads or changes anything. A key is bound to its stage, and the
 receiver rejects a snapshot whose stage isn't the key's
-(`400 site_mismatch`). `gq ploi api environment.get-env-from-site` prints the
-`.env` with every secret-named value, the telemetry key among them, shown as
-`[redacted]`.
+(`400 site_mismatch`).
+
+`ploi` edits the `.env` only in a strict form: blank lines, `#` comments and
+`NAME=value` lines (`NAME` in capitals, digits and `_`, optionally
+`export`ed, no space around `=`; a value unquoted without spaces, or quoted
+and closed). A `.env` with any other line is left as it is, with a message
+to fix it by hand in Ploi. After editing, `ploi` reads its result back and
+writes it only if each line it set holds exactly its value.
+
+`gq ploi api` never shows a `.env`: `environment.get-env-from-site` prints
+only how many assignments it has, `environment.update-env-from-site` only that
+it succeeded, a dry run only the method and path, and both refuse `--all` and
+`--query`. View the `.env` in the Ploi dashboard.
 
 ## Switch a Site off or on
 

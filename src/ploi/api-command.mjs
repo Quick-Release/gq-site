@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { printValue } from "../cli/output.mjs";
-import { dotenvNamesOnly, printableName } from "../dotenv-text.mjs";
+import { readDotenv } from "../dotenv-text.mjs";
+import { ploiEnvText } from "./server-client.mjs";
 import { redactSecrets } from "../cli/redact.mjs";
 import { createPloiClient } from "./api-client.mjs";
 import { ploiCatalog } from "./api-endpoints.mjs";
@@ -89,6 +90,15 @@ export function runPloiApiCatalogCommand(parsed, io) {
 
 export async function runPloiApiCommand({ context, parsed, fetch, io, interactive }) {
   const endpoint = ploiCatalog.get(parsed.command[2]);
+  const environment = isEnvironmentOperation(endpoint);
+  // A Site's .env never reaches the terminal: no query or pagination that
+  // could carry or follow it.
+  if (
+    environment &&
+    (parsed.all || parsed.query?.length || parsed.page || parsed.perPage || parsed.maxPages)
+  ) {
+    throw new Error("environment.* operations take no --all or --query (nor paging options).");
+  }
   const pathParameters = parseNameValues(parsed.path, "--path");
   const query = parseNameValues(parsed.query, "--query", { repeated: true });
   applyContextPathDefaults(endpoint, pathParameters, parsed, context);
@@ -109,12 +119,14 @@ export async function runPloiApiCommand({ context, parsed, fetch, io, interactiv
   if (parsed.dryRun) {
     printValue(
       io,
-      redactSecrets({
-        operation: endpoint.id,
-        method: request.method,
-        url: request.url,
-        body: maskEnvironment(endpoint, request.body),
-      }),
+      environment
+        ? { operation: endpoint.id, method: request.method, path: new URL(request.url).pathname }
+        : redactSecrets({
+            operation: endpoint.id,
+            method: request.method,
+            url: request.url,
+            body: request.body,
+          }),
       { json: true },
     );
     return;
@@ -130,7 +142,7 @@ export async function runPloiApiCommand({ context, parsed, fetch, io, interactiv
       redactSecrets({
         operation: endpoint.id,
         method: request.method,
-        url: request.url,
+        url: environment ? new URL(request.url).pathname : request.url,
       }),
     );
     if (!confirmed) return;
@@ -148,54 +160,30 @@ export async function runPloiApiCommand({ context, parsed, fetch, io, interactiv
       }),
     interactive,
   );
-  // A .env write's answer may repeat the .env: only that it succeeded.
-  if (isEnvironmentOperation(endpoint) && endpoint.method !== "GET") {
-    printValue(io, { operation: endpoint.id, status: "updated" }, { json: true });
+  // A Site's .env, read or written, never reaches the terminal: a read prints
+  // only how many assignments it has, a write only that it succeeded.
+  if (environment) {
+    printValue(io, environmentSummary(endpoint, result), { json: true });
     return;
   }
-  printValue(io, redactSecrets(maskEnvironment(endpoint, result)), { json: true });
-}
-
-// An `environment.*` operation's response and request may carry a Site's .env
-// in any field, so they print names only: every string is read as a .env
-// (decoded first when JSON-encoded) and shown as `NAME=[redacted]` lines, and
-// a property whose name couldn't be a variable's (a key Ploi returned as one)
-// isn't printed at all. No value, comment or stray line is ever shown.
-function maskEnvironment(endpoint, value) {
-  if (!isEnvironmentOperation(endpoint)) return value;
-  const mask = (entry) => {
-    if (typeof entry === "string") return dotenvNamesOnly(decodeJsonString(entry));
-    if (typeof entry === "number") return "[redacted]";
-    if (Array.isArray(entry)) return entry.map(mask);
-    if (entry && typeof entry === "object") {
-      return Object.fromEntries(
-        Object.entries(entry)
-          .filter(([name]) => printableName(name))
-          .map(([name, item]) => [name, mask(item)]),
-      );
-    }
-    return entry;
-  };
-  return mask(value);
+  printValue(io, redactSecrets(result), { json: true });
 }
 
 function isEnvironmentOperation(endpoint) {
   return endpoint.id.startsWith("environment.");
 }
 
-// A string JSON-encoded (perhaps more than once) as a string, decoded.
-function decodeJsonString(text) {
-  let current = text;
-  for (let depth = 0; depth < 3 && current.trim().startsWith('"'); depth += 1) {
-    try {
-      const decoded = JSON.parse(current);
-      if (typeof decoded !== "string") break;
-      current = decoded;
-    } catch {
-      break;
-    }
-  }
-  return current;
+function environmentSummary(endpoint, result) {
+  if (endpoint.method !== "GET") return { operation: endpoint.id, status: "updated" };
+  const text = ploiEnvText(result);
+  const count = text === null ? null : readDotenv(text).assignments.length;
+  return {
+    operation: endpoint.id,
+    summary:
+      count === null
+        ? "The .env couldn't be read; view it in the Ploi dashboard."
+        : `The .env has ${count} assignment${count === 1 ? "" : "s"}; view it in the Ploi dashboard.`,
+  };
 }
 
 async function readBody(parsed, context) {

@@ -51,7 +51,7 @@ export function redactText(text) {
 // it never consumes past a value's end (horizontal space around `=`; an
 // unquoted value ends at whitespace, `;`, `,` or `)`), so one assignment can't
 // swallow the next. A Site's .env is printed default-deny instead
-// names only (dotenv-text.mjs dotenvNamesOnly), and known secret values are replaced in all
+// not at all (gq ploi api environment.* prints a summary only), and known secret values are replaced in all
 // output (secret-output.mjs).
 const ASSIGNMENT =
   /(^|[\s;:(,])((?:export[ \t]+)?)([A-Za-z_][A-Za-z0-9_]*)([ \t]*=[ \t]*)("(?:[^"\\]|\\.)*"|'[^']*'|[^\s'",;)]*)/gu;
