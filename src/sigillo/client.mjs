@@ -39,7 +39,11 @@ async function secretsClient({ context, env, exec }, flags) {
       env,
       input,
     });
-    if (result.code !== 0) throw new Error(`sigillo ${args[0]} failed: ${result.stderr.trim()}`);
+    if (result.code !== 0) {
+      throw Object.assign(new Error(`sigillo ${args[0]} failed: ${result.stderr.trim()}`), {
+        exitCode: result.code,
+      });
+    }
     return result.stdout;
   }
 

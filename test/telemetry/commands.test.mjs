@@ -5,7 +5,14 @@
 // Platform `ops`; a fake Ploi holds the CMS's .env. Nothing reaches the
 // network or a real credential.
 import assert from "node:assert/strict";
-import { createHash, createPrivateKey, createPublicKey, sign, verify } from "node:crypto";
+import {
+  createHash,
+  createPrivateKey,
+  createPublicKey,
+  randomBytes,
+  sign,
+  verify,
+} from "node:crypto";
 import test from "node:test";
 import {
   createFixtureSite,
@@ -52,7 +59,7 @@ function site({ ops = OPS } = {}) {
 // stage, prod, ops) and GQ Platform `ops`, holding the registry's address and
 // Access service token unless `platform` says otherwise. Values arrive on
 // stdin; `stores` maps "<project>/<env>" to a Map of secrets.
-function fakeSigillo({ platform = true } = {}) {
+function fakeSigillo({ platform = true, failSet = false } = {}) {
   const stores = new Map();
   const store = (project, env) => {
     const key = `${project}/${env}`;
@@ -74,6 +81,8 @@ function fakeSigillo({ platform = true } = {}) {
     if (args[0] !== "secrets") return { code: 1, stderr: `unexpected sigillo ${args[0]}` };
     if (args[1] === "set") {
       assert.equal(typeof input, "string", "a value goes over stdin");
+      // A provider that repeats what it was given on stderr.
+      if (failSet) return { code: 1, stderr: `could not store ${args[2]}=${input}` };
       secrets.set(args[2], input);
       return {};
     }
@@ -92,10 +101,15 @@ function fakeSigillo({ platform = true } = {}) {
 // headers, staging and production only, a key never registered twice.
 // `sites` maps "<site>/<stage>" to its record and public key; `used` is every
 // public key ever registered. Anything outside the registry fails the test.
-function fakeRegistry({ ploiEnv } = {}) {
+function fakeRegistry({
+  ploiEnv,
+  tokens = [ACCESS],
+  failPut = false,
+  ploiPatchFails = false,
+} = {}) {
   const sites = new Map();
   const used = new Set();
-  const ploi = { env: ploiEnv };
+  const ploi = { env: ploiEnv, patchFails: ploiPatchFails };
   const record = (siteId, stage, entry) => ({
     site_id: siteId,
     stage,
@@ -108,10 +122,11 @@ function fakeRegistry({ ploiEnv } = {}) {
     const { origin, pathname } = new URL(url);
     if (origin === "https://ploi.io") return ploiRespond({ pathname, method, body, ploi });
     assert.equal(origin, REGISTRY_URL);
-    if (
-      headers["CF-Access-Client-Id"] !== ACCESS.id ||
-      headers["CF-Access-Client-Secret"] !== ACCESS.secret
-    ) {
+    const admitted = tokens.some(
+      ({ id, secret }) =>
+        headers["CF-Access-Client-Id"] === id && headers["CF-Access-Client-Secret"] === secret,
+    );
+    if (!admitted) {
       return json({ error: "access_denied" }, 403);
     }
     const match = /^\/v1\/registry\/sites\/([^/]+)\/([^/]+)(?:\/(key|status))?$/u.exec(pathname);
@@ -124,6 +139,7 @@ function fakeRegistry({ ploiEnv } = {}) {
     const entry = sites.get(id);
 
     if (resource === "key" && method === "PUT") {
+      if (failPut) return json({ error: "internal" }, 500);
       const { public_key: publicKey } = JSON.parse(body);
       if (Buffer.from(publicKey, "base64").length !== 32) {
         return json({ error: "invalid_public_key" }, 400);
@@ -155,10 +171,14 @@ function fakeRegistry({ ploiEnv } = {}) {
 // Ploi server 12 / site 34's .env, for `gq telemetry ploi`.
 function ploiRespond({ pathname, method, body, ploi }) {
   assert.equal(pathname, "/api/servers/12/sites/34/env");
-  if (method === "GET") return json({ data: ploi.env });
+  // As Ploi documents it: GET answers { content }, PATCH { message }.
+  if (method === "GET") return json({ content: ploi.env });
   if (method === "PATCH") {
-    ploi.env = JSON.parse(body).content;
-    return json({ data: ploi.env });
+    const { content } = JSON.parse(body);
+    // A validation error that repeats the .env it was given.
+    if (ploi.patchFails) return json({ message: `The content is invalid: ${content}` }, 422);
+    ploi.env = content;
+    return json({ message: "The env file has been updated." });
   }
   throw new Error(`unexpected Ploi request ${method} ${pathname}`);
 }
@@ -200,6 +220,14 @@ function assertCredentialPair({ seed, keyId, publicKey }) {
   assert.equal(keyId, keyIdOf(publicKey));
 }
 
+// The key ID of the public key a stored seed belongs to.
+function keyIdOfSeed(seedBase64) {
+  const { x } = createPublicKey(privateKeyFromSeed(seedBase64)).export({ format: "jwk" });
+  return keyIdOf(Buffer.from(x, "base64url").toString("base64"));
+}
+
+const newSeed = () => randomBytes(32).toString("base64");
+
 function assertNeverShown(result, exec, value) {
   assert.ok(!result.stdout.includes(value) && !result.stderr.includes(value), "never printed");
   for (const { args } of exec.calls) assert.ok(!args.includes(value), "never in argv");
@@ -232,10 +260,11 @@ test("telemetry provision keeps a new private key in the stage's Sigillo and reg
   assert.equal(result.code, 0, result.stderr);
   const stage = sigillo.secrets("stage");
   const seed = stage.get(PRIVATE_KEY);
-  const keyId = stage.get(KEY_ID);
+  const keyId = keyIdOfSeed(seed);
   const entry = registry.sites.get("fixture-site/staging");
   assert.equal(entry.status, "active");
   assertCredentialPair({ seed, keyId, publicKey: entry.publicKey });
+  assert.equal(stage.has(KEY_ID), false, "the key ID is derived from the seed, never kept apart");
   assert.equal(sigillo.secrets("prod").size, 0, "production is untouched");
   assert.equal(registry.sites.has("fixture-site/production"), false);
   assert.match(result.stdout, new RegExp(keyId, "u"));
@@ -287,7 +316,7 @@ test("telemetry rotate replaces one Site's key for one stage, leaving every othe
   assert.notEqual(sigillo.secrets("stage").get(PRIVATE_KEY), before);
   assertCredentialPair({
     seed: sigillo.secrets("stage").get(PRIVATE_KEY),
-    keyId: sigillo.secrets("stage").get(KEY_ID),
+    keyId: keyIdOfSeed(sigillo.secrets("stage").get(PRIVATE_KEY)),
     publicKey: staging.publicKey,
   });
   assert.equal(registry.sites.get("fixture-site/production").publicKey, production);
@@ -391,7 +420,8 @@ test("telemetry status passes only when the registered key is the one the stage'
   assert.match(none.stdout, /fixture-site staging isn't registered/u);
 
   assert.equal((await run(["telemetry", "provision", "staging"])).code, 0);
-  const keyId = sigillo.secrets("stage").get(KEY_ID);
+  const keyId = keyIdOfSeed(sigillo.secrets("stage").get(PRIVATE_KEY));
+  assert.equal(keyId, keyIdOf(registry.sites.get("fixture-site/staging").publicKey));
   const ok = await run(["telemetry", "status", "staging", "--json"]);
   assert.equal(ok.code, 0, ok.stderr);
   assert.deepEqual(JSON.parse(ok.stdout), {
@@ -410,10 +440,15 @@ test("telemetry status passes only when the registered key is the one the stage'
   assert.equal(off.code, 0, off.stderr);
   assert.match(off.stdout, /switched off/u);
 
-  sigillo.secrets("stage").set(KEY_ID, "0".repeat(64));
+  // An interrupted rotation: Sigillo holds a seed the registry never got.
+  const unregistered = newSeed();
+  sigillo.secrets("stage").set(PRIVATE_KEY, unregistered);
   const drifted = await run(["telemetry", "status", "staging"]);
   assert.equal(drifted.code, 1);
-  assert.match(drifted.stdout, /Sigillo stage keeps key 0{64}, not the registered/u);
+  assert.match(
+    drifted.stdout,
+    new RegExp(`Sigillo stage keeps key ${keyIdOfSeed(unregistered)}, not the registered`, "u"),
+  );
 
   assert.equal((await run(["telemetry", "revoke", "staging"])).code, 0);
   const revoked = await run(["telemetry", "status", "staging"]);
@@ -437,7 +472,7 @@ test("telemetry ploi gives the Ploi site's CMS the stage's credential from Sigil
   const stagingEnv = {
     PLOI_API_TOKEN: "ploi-secret",
     [PRIVATE_KEY]: sigillo.secrets("stage").get(PRIVATE_KEY),
-    [KEY_ID]: sigillo.secrets("stage").get(KEY_ID),
+    [KEY_ID]: keyIdOfSeed(sigillo.secrets("stage").get(PRIVATE_KEY)),
   };
 
   const dryRun = await run(["telemetry", "ploi", "production", "--dry-run"], stagingEnv);
@@ -451,7 +486,7 @@ test("telemetry ploi gives the Ploi site's CMS the stage's credential from Sigil
     registry.ploi.env,
     PLOI_ENV +
       `${PRIVATE_KEY}='${production.get(PRIVATE_KEY)}'\n` +
-      `${KEY_ID}='${production.get(KEY_ID)}'\n` +
+      `${KEY_ID}='${keyIdOfSeed(production.get(PRIVATE_KEY))}'\n` +
       `GQ_TELEMETRY_SITE_ID='fixture-site'\n` +
       `GQ_TELEMETRY_URL='${RECEIVER_URL}'\n`,
   );
@@ -461,32 +496,42 @@ test("telemetry ploi gives the Ploi site's CMS the stage's credential from Sigil
   assert.equal(again.code, 0, again.stderr);
   assert.match(
     again.stdout,
-    /already has fixture-site production's telemetry settings, switched on/u,
+    /already has fixture-site production's telemetry settings: key [0-9a-f]{64}, switched on/u,
   );
   const patches = registry.fetch.requests.filter(({ method }) => method === "PATCH");
   assert.equal(patches.length, 1);
 });
 
-test("telemetry ploi names a stage with no credential in Sigillo, and refuses local", async () => {
+test("telemetry ploi names what's missing first: a registration, or the registered key's seed in Sigillo", async () => {
   const fixture = await site();
   const sigillo = fakeSigillo();
   const registry = fakeRegistry({ ploiEnv: PLOI_ENV });
-  const env = { PLOI_API_TOKEN: "ploi-secret" };
+  const run = (argv) =>
+    fixture.run(argv, {
+      env: { PLOI_API_TOKEN: "ploi-secret" },
+      fetch: registry.fetch,
+      exec: sigillo,
+    });
 
-  const missing = await fixture.run(["telemetry", "ploi", "staging"], {
-    env,
-    fetch: registry.fetch,
-    exec: sigillo,
-  });
-  assert.equal(missing.code, 1);
+  const unregistered = await run(["telemetry", "ploi", "production"]);
+  assert.equal(unregistered.code, 1);
   assert.match(
-    missing.stderr,
-    /Sigillo stage has no GQ_TELEMETRY_PRIVATE_KEY and GQ_TELEMETRY_KEY_ID: run gq telemetry provision staging first/u,
+    unregistered.stderr,
+    /fixture-site production isn't in the telemetry registry; run gq telemetry provision production first/u,
   );
-  assert.doesNotMatch(missing.stderr, /secret not found/u, "Sigillo's own stderr isn't repeated");
+
+  assert.equal((await run(["telemetry", "provision", "production"])).code, 0);
+  sigillo.secrets("prod").delete(PRIVATE_KEY);
+  const lost = await run(["telemetry", "ploi", "production"]);
+  assert.equal(lost.code, 1);
+  assert.match(
+    lost.stderr,
+    /Sigillo prod has no GQ_TELEMETRY_PRIVATE_KEY for the registered key [0-9a-f]{64}: run gq telemetry rotate production/u,
+  );
+  assert.doesNotMatch(lost.stderr, /secret not found/u, "Sigillo's own stderr isn't repeated");
   assert.equal(registry.ploi.env, PLOI_ENV);
 
-  const local = await fixture.run(["telemetry", "ploi", "local"], { env });
+  const local = await run(["telemetry", "ploi", "local"]);
   assert.equal(local.code, 1);
   assert.match(local.stderr, /local never gets a telemetry credential/u);
 });
@@ -665,10 +710,10 @@ test("telemetry ploi names a receiver URL GQ Platform ops lacks, and changes not
       fetch: registry.fetch,
       exec: sigillo,
     });
-  assert.equal((await run(["telemetry", "provision", "staging"])).code, 0);
+  assert.equal((await run(["telemetry", "provision", "production"])).code, 0);
   sigillo.secrets(PLATFORM.env, PLATFORM.projectId).delete("GQ_TELEMETRY_RECEIVER_URL");
 
-  const result = await run(["telemetry", "ploi", "staging"]);
+  const result = await run(["telemetry", "ploi", "production"]);
 
   assert.equal(result.code, 1);
   assert.match(
@@ -678,7 +723,7 @@ test("telemetry ploi names a receiver URL GQ Platform ops lacks, and changes not
   assert.equal(registry.ploi.env, PLOI_ENV);
 });
 
-test("telemetry ploi delivers only the key the registry holds for the stage", async () => {
+test("telemetry ploi delivers only the key the registry holds, by the key ID of the seed Sigillo keeps", async () => {
   const fixture = await site();
   const sigillo = fakeSigillo();
   const registry = fakeRegistry({ ploiEnv: PLOI_ENV });
@@ -689,25 +734,25 @@ test("telemetry ploi delivers only the key the registry holds for the stage", as
       exec: sigillo,
     });
   assert.equal((await run(["telemetry", "provision", "production"])).code, 0);
-  assert.equal((await run(["telemetry", "revoke", "production"])).code, 0);
+  // A key ID kept beside the seed is never trusted.
+  sigillo
+    .secrets("prod")
+    .set(KEY_ID, keyIdOf(registry.sites.get("fixture-site/production").publicKey));
+  const unregistered = newSeed();
+  sigillo.secrets("prod").set(PRIVATE_KEY, unregistered);
 
-  const revoked = await run(["telemetry", "ploi", "production"]);
-  assert.equal(revoked.code, 1);
-  assert.match(
-    revoked.stderr,
-    /Sigillo prod keeps key [0-9a-f]{64}, but fixture-site production has none registered: run gq telemetry provision production/u,
-  );
-  assert.equal(registry.ploi.env, PLOI_ENV);
-
-  assert.equal((await run(["telemetry", "provision", "production"])).code, 0);
-  sigillo.secrets("prod").set(KEY_ID, "0".repeat(64));
   const stale = await run(["telemetry", "ploi", "production"]);
+
   assert.equal(stale.code, 1);
   assert.match(
     stale.stderr,
-    /Sigillo prod keeps key 0{64}, not the registered [0-9a-f]{64}: run gq telemetry rotate production/u,
+    new RegExp(
+      `Sigillo prod keeps key ${keyIdOfSeed(unregistered)}, not the registered [0-9a-f]{64}: run gq telemetry rotate production`,
+      "u",
+    ),
   );
   assert.equal(registry.ploi.env, PLOI_ENV);
+  assert.ok(!registry.fetch.requests.some(({ method }) => method === "PATCH"));
 });
 
 test("telemetry ploi refuses a receiver URL that isn't a bare HTTPS origin", async () => {
@@ -720,14 +765,194 @@ test("telemetry ploi refuses a receiver URL that isn't a bare HTTPS origin", asy
       fetch: registry.fetch,
       exec: sigillo,
     });
-  assert.equal((await run(["telemetry", "provision", "staging"])).code, 0);
+  assert.equal((await run(["telemetry", "provision", "production"])).code, 0);
   sigillo
     .secrets(PLATFORM.env, PLATFORM.projectId)
     .set("GQ_TELEMETRY_RECEIVER_URL", `${RECEIVER_URL}/v1/snapshots`);
 
-  const result = await run(["telemetry", "ploi", "staging"]);
+  const result = await run(["telemetry", "ploi", "production"]);
 
   assert.equal(result.code, 1);
   assert.match(result.stderr, /GQ_TELEMETRY_RECEIVER_URL must be an HTTPS origin, with no path/u);
   assert.equal(registry.ploi.env, PLOI_ENV);
+});
+
+// --- Pre-merge review (#204) -------------------------------------------------
+
+test("telemetry ploi refuses staging: the Site's one Ploi CMS is its production CMS", async () => {
+  const fixture = await site();
+  const sigillo = fakeSigillo();
+  const registry = fakeRegistry({ ploiEnv: PLOI_ENV });
+  const run = (argv) =>
+    fixture.run(argv, {
+      env: { PLOI_API_TOKEN: "ploi-secret" },
+      fetch: registry.fetch,
+      exec: sigillo,
+    });
+  assert.equal((await run(["telemetry", "provision", "staging"])).code, 0);
+  const before = registry.fetch.requests.length;
+
+  const result = await run(["telemetry", "ploi", "staging"]);
+
+  assert.equal(result.code, 1);
+  assert.match(
+    result.stderr,
+    /gq\.ops\.json's Ploi site is fixture-site's production CMS: gq telemetry ploi delivers production only/u,
+  );
+  assert.equal(registry.fetch.requests.length, before, "nothing reaches the registry or Ploi");
+  assert.equal(registry.ploi.env, PLOI_ENV);
+});
+
+test("the registry's address and token come from one source: never GQ Platform ops' token with a Site's address", async () => {
+  const fixture = await site();
+  const sigillo = fakeSigillo();
+  // GQ Platform ops gives the token but not the address.
+  sigillo.secrets(PLATFORM.env, PLATFORM.projectId).delete("GQ_TELEMETRY_REGISTRY_URL");
+  const siteToken = { id: "site-client.access", secret: "site-client-secret" };
+  const registry = fakeRegistry({ tokens: [ACCESS, siteToken] });
+
+  const partial = await fixture.run(["telemetry", "off", "staging"], {
+    env: { GQ_TELEMETRY_REGISTRY_URL: "https://site-registry.example.test" },
+    fetch: registry.fetch,
+    exec: sigillo,
+  });
+  assert.equal(partial.code, 1);
+  assert.match(
+    partial.stderr,
+    /GQ_TELEMETRY_REGISTRY_URL, GQ_TELEMETRY_REGISTRY_CLIENT_ID, GQ_TELEMETRY_REGISTRY_CLIENT_SECRET are missing/u,
+  );
+  assert.equal(registry.fetch.requests.length, 0, "the fleet token goes nowhere");
+
+  registry.sites.set("fixture-site/staging", { status: "active", publicKey: "c3RhZ2luZw==" });
+  const whole = await fixture.run(["telemetry", "off", "staging"], {
+    env: {
+      GQ_TELEMETRY_REGISTRY_URL: REGISTRY_URL,
+      GQ_TELEMETRY_REGISTRY_CLIENT_ID: siteToken.id,
+      GQ_TELEMETRY_REGISTRY_CLIENT_SECRET: siteToken.secret,
+    },
+    fetch: registry.fetch,
+    exec: sigillo,
+  });
+  assert.equal(whole.code, 0, whole.stderr);
+  for (const { headers } of registry.fetch.requests) {
+    assert.equal(headers["CF-Access-Client-Secret"], siteToken.secret, "the Site's copy, whole");
+  }
+});
+
+test("a registry redirect fails the command, and the Access token never follows it", async () => {
+  const fixture = await site();
+  const sigillo = fakeSigillo();
+  const registry = fakeRegistry();
+  const elsewhere = [];
+  // fetch as Node runs it: it follows a redirect, sending the same custom
+  // headers to the new origin, unless the request says `redirect: "error"`.
+  async function fetch(url, init = {}) {
+    if (!String(url).startsWith(REGISTRY_URL)) return registry.fetch(url, init);
+    if (init.redirect === "error") throw new TypeError("fetch failed: unexpected redirect");
+    elsewhere.push({ ...init.headers });
+    return json({ error: "unknown_site" }, 404);
+  }
+
+  const result = await fixture.run(["telemetry", "off", "staging"], { fetch, exec: sigillo });
+
+  assert.equal(result.code, 1);
+  assert.deepEqual(elsewhere, [], "nothing followed the redirect");
+  assert.ok(!result.stderr.includes(ACCESS.secret));
+});
+
+test("the telemetry seed never reaches output when Sigillo or Ploi repeat it in a failure", async () => {
+  const fixture = await site();
+
+  const sigillo = fakeSigillo({ failSet: true });
+  const registry = fakeRegistry();
+  const stored = await fixture.run(["telemetry", "provision", "production"], {
+    fetch: registry.fetch,
+    exec: sigillo,
+  });
+  assert.equal(stored.code, 1);
+  assert.match(
+    stored.stderr,
+    /Sigillo prod didn't store GQ_TELEMETRY_PRIVATE_KEY \(exit 1\); nothing was registered/u,
+  );
+  const [setCall] = sigillo.calls.filter(({ args }) => args[1] === "set");
+  assert.ok(!stored.stderr.includes(setCall.input) && !stored.stdout.includes(setCall.input));
+  assert.equal(registry.sites.size, 0);
+
+  const working = fakeSigillo();
+  const ploi = fakeRegistry({ ploiEnv: PLOI_ENV, ploiPatchFails: true });
+  const run = (argv) =>
+    fixture.run(argv, { env: { PLOI_API_TOKEN: "ploi-secret" }, fetch: ploi.fetch, exec: working });
+  assert.equal((await run(["telemetry", "provision", "production"])).code, 0);
+  const seed = working.secrets("prod").get(PRIVATE_KEY);
+  const patched = await run(["telemetry", "ploi", "production"]);
+  assert.equal(patched.code, 1);
+  assert.match(patched.stderr, /Ploi didn't update the \.env \(HTTP 422\)/u);
+  assertNeverShown(patched, working, seed);
+});
+
+test("telemetry refuses a project that isn't a valid Site ID before any request", async () => {
+  for (const project of ["a/../other-site", "Fixture", "-fixture", "fixture site"]) {
+    const fixture = await site({ ops: { ...OPS, project } });
+    const sigillo = fakeSigillo();
+    const registry = fakeRegistry();
+    const result = await fixture.run(["telemetry", "off", "staging"], {
+      fetch: registry.fetch,
+      exec: sigillo,
+    });
+    assert.equal(result.code, 1, project);
+    assert.match(
+      result.stderr,
+      /isn't a telemetry Site ID: lowercase letters, digits and hyphens/u,
+    );
+    assert.equal(registry.fetch.requests.length, 0, project);
+    assert.equal(sigillo.calls.length, 0, project);
+  }
+});
+
+test("a rotation the registry refuses keeps the registered key, and rotating again recovers", async () => {
+  const fixture = await site();
+  const sigillo = fakeSigillo();
+  const registry = fakeRegistry();
+  const run = (argv, fetch = registry.fetch) => fixture.run(argv, { fetch, exec: sigillo });
+  assert.equal((await run(["telemetry", "provision", "production"])).code, 0);
+  const registered = registry.sites.get("fixture-site/production").publicKey;
+
+  const failing = fakeRegistry({ failPut: true });
+  failing.sites.set("fixture-site/production", { status: "active", publicKey: registered });
+  const interrupted = await run(["telemetry", "rotate", "production"], failing.fetch);
+  assert.equal(interrupted.code, 1);
+  assert.equal(failing.sites.get("fixture-site/production").publicKey, registered);
+
+  registry.sites.get("fixture-site/production").publicKey = registered;
+  const drifted = await run(["telemetry", "status", "production"]);
+  assert.equal(drifted.code, 1);
+  assert.match(drifted.stdout, /run gq telemetry rotate production/u);
+
+  assert.equal((await run(["telemetry", "rotate", "production"])).code, 0);
+  assert.equal((await run(["telemetry", "status", "production"])).code, 0);
+});
+
+test("telemetry ploi switches the CMS off after a revocation, without a key, and empties its credential", async () => {
+  const fixture = await site();
+  const sigillo = fakeSigillo();
+  const registry = fakeRegistry({ ploiEnv: PLOI_ENV });
+  const run = (argv) =>
+    fixture.run(argv, {
+      env: { PLOI_API_TOKEN: "ploi-secret" },
+      fetch: registry.fetch,
+      exec: sigillo,
+    });
+  assert.equal((await run(["telemetry", "provision", "production"])).code, 0);
+  assert.equal((await run(["telemetry", "ploi", "production"])).code, 0);
+  const seed = sigillo.secrets("prod").get(PRIVATE_KEY);
+  assert.equal((await run(["telemetry", "revoke", "production"])).code, 0);
+  assert.equal((await run(["telemetry", "off", "production"])).code, 0);
+
+  const result = await run(["telemetry", "ploi", "production"]);
+
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(registry.ploi.env, /^GQ_TELEMETRY_DISABLED='1'$/mu);
+  assert.match(registry.ploi.env, /^GQ_TELEMETRY_PRIVATE_KEY=''$/mu);
+  assert.match(registry.ploi.env, /^GQ_TELEMETRY_KEY_ID=''$/mu);
+  assert.ok(!registry.ploi.env.includes(seed));
 });

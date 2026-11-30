@@ -11,38 +11,33 @@ import { readPlatformValues } from "../sigillo/registry-credentials.mjs";
 // The receiver's public HTTPS origin, which the CMS sends snapshots to.
 export const RECEIVER_URL = "GQ_TELEMETRY_RECEIVER_URL";
 
-// `names` → their values, by gq-platform ADR 0013's precedence: GQ Platform
-// `ops` wins. A Site's own copy (in its Sigillo environment, or the shell) is
-// used only while `ops` can't give the name, with a warning on stderr naming
-// it, never its value. Throws naming every one neither has, and why `ops`
-// gave none.
+// `names`, one unit (an address and the token sent to it), → their values,
+// by gq-platform ADR 0013's precedence: GQ Platform `ops` wins. A Site's own
+// copy (in its Sigillo environment, or the shell) is used only while `ops`
+// can't give the whole unit, with a warning on stderr naming it, never its
+// values. The unit always comes whole from one source, so the fleet's token is
+// never sent to a Site's address. Throws naming the unit when neither has all
+// of it, and why `ops` didn't.
 export async function readFleetSettings({ context, env, exec, io }, names) {
   const platform = await readPlatformValues({ context, env, exec }, names);
-  const settings = {};
-  const fallbacks = [];
-  for (const name of names) {
-    const copy = (context.env?.[name] ?? env[name])?.trim();
-    if (platform.values[name]) settings[name] = platform.values[name];
-    else if (copy) {
-      settings[name] = copy;
-      fallbacks.push(name);
-    }
+  if (names.every((name) => platform.values[name])) {
+    return Object.fromEntries(names.map((name) => [name, platform.values[name]]));
   }
-  const missing = names.filter((name) => !settings[name]);
-  if (missing.length > 0) {
+  const copy = Object.fromEntries(
+    names.map((name) => [name, (context.env?.[name] ?? env[name])?.trim()]),
+  );
+  const many = names.length > 1;
+  if (!names.every((name) => copy[name])) {
     throw new Error(
-      `${missing.join(", ")} ${missing.length === 1 ? "is" : "are"} missing: gq reads ` +
-        `${missing.length === 1 ? "it" : "them"} from ${PLATFORM_LOCATION}, and ${platform.problem}.`,
+      `${names.join(", ")} ${many ? "are" : "is"} missing: gq reads ${many ? "them" : "it"} from ` +
+        `${PLATFORM_LOCATION}${many ? ", all together" : ""}, and ${platform.problem}.`,
     );
   }
-  if (fallbacks.length > 0) {
-    io.err(
-      `gq: using this Site's own ${listOf(fallbacks)} instead of the fleet's in ${PLATFORM_NAME}: ` +
-        `${platform.problem}. Once gq can read ${fallbacks.length === 1 ? "it" : "them"} there, ` +
-        "delete the Site's copy.",
-    );
-  }
-  return settings;
+  io.err(
+    `gq: using this Site's own ${listOf(names)} instead of the fleet's in ${PLATFORM_NAME}: ` +
+      `${platform.problem}. Once gq can read ${many ? "them" : "it"} there, delete the Site's copy.`,
+  );
+  return copy;
 }
 
 function listOf(names) {

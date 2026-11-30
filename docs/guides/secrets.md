@@ -136,11 +136,12 @@ receiver's origin live once in GQ Platform `ops`:
 
 `gq` reads them per command, with your own Sigillo login, by the same
 precedence as the registry credentials above: GQ Platform `ops` wins, and a
-Site's own copy is used only while `ops` can't give the name, with a warning
-on stderr naming it, never its value. Never copy them into a Site. A Site's own Plugin
-telemetry credential, `GQ_TELEMETRY_PRIVATE_KEY` and `GQ_TELEMETRY_KEY_ID`,
+Site's own copy is used only while `ops` can't give them, with a warning on
+stderr naming them, never their values. The registry's address and its token
+are one unit, always taken whole from one source. Never copy them into a
+Site. A Site's own Plugin telemetry credential, `GQ_TELEMETRY_PRIVATE_KEY`,
 lives in the Site's Sigillo environment for that stage (`staging` or
-`production`). See [Plugin telemetry credential](plugin-telemetry.md).
+`production`); its key ID is derived from it. See [Plugin telemetry credential](plugin-telemetry.md).
 
 ## A Site's own Composer logins
 

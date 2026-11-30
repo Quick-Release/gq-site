@@ -263,3 +263,38 @@ test("ploi api --dry-run redacts credentials in the request it prints", async ()
     body: { name: "shop", user: "shop", password: "[redacted]" },
   });
 });
+
+test("ploi api redacts secret values in a .env it prints, keeping every other line", async () => {
+  const fixture = await createFixtureSite();
+  const seed = "SENTINEL-telemetry-seed-0123456789abcdef";
+  const fetch = recordingFetch(() => ({
+    content: [
+      "WP_HOME='https://admin.example.test'",
+      `GQ_TELEMETRY_PRIVATE_KEY='${seed}'`,
+      "DB_PASSWORD=hunter2",
+      "AUTH_SALT='pepper'",
+      "GQ_TELEMETRY_SITE_ID='fixture'",
+      "",
+    ].join("\n"),
+  }));
+
+  const result = await fixture.run(["ploi", "api", "environment.get-env-from-site"], {
+    env: PLOI_TOKEN,
+    fetch,
+  });
+
+  assert.equal(result.code, 0, result.stderr);
+  assert.ok(!result.stdout.includes(seed) && !result.stderr.includes(seed));
+  assert.doesNotMatch(result.stdout, /hunter2|pepper/u);
+  assert.equal(
+    JSON.parse(result.stdout).content,
+    [
+      "WP_HOME='https://admin.example.test'",
+      "GQ_TELEMETRY_PRIVATE_KEY=[redacted]",
+      "DB_PASSWORD=[redacted]",
+      "AUTH_SALT=[redacted]",
+      "GQ_TELEMETRY_SITE_ID='fixture'",
+      "",
+    ].join("\n"),
+  );
+});

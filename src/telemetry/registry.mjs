@@ -26,13 +26,25 @@ export async function connectRegistry({ context, env, exec, fetch, io }, siteId)
     "CF-Access-Client-Secret": settings[REGISTRY_CLIENT_SECRET],
   };
 
-  async function request(method, path, body, { allowUnknown = false } = {}) {
-    const response = await fetch(`${origin}/v1/registry/sites/${siteId}/${path}`, {
-      method,
-      signal: AbortSignal.timeout(30_000),
-      headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
+  // Never follows a redirect: fetch would send the Access headers on to
+  // wherever it points. Each path segment is encoded, so no Site ID or stage
+  // can reach another Site's route.
+  async function request(method, segments, body, { allowUnknown = false } = {}) {
+    const path = segments.map(encodeURIComponent).join("/");
+    let response;
+    try {
+      response = await fetch(`${origin}/v1/registry/sites/${encodeURIComponent(siteId)}/${path}`, {
+        method,
+        redirect: "error",
+        signal: AbortSignal.timeout(30_000),
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+    } catch {
+      throw new Error(
+        `The telemetry registry couldn't be reached for ${method} ${path} (a network error or a redirect, which gq never follows).`,
+      );
+    }
     const payload = await response.json().catch(() => ({}));
     if (allowUnknown && response.status === 404 && payload.error === "unknown_site") return null;
     if (!response.ok) {
@@ -45,9 +57,9 @@ export async function connectRegistry({ context, env, exec, fetch, io }, siteId)
   }
 
   return {
-    read: (stage) => request("GET", stage, undefined, { allowUnknown: true }),
-    registerKey: (stage, publicKey) => request("PUT", `${stage}/key`, { public_key: publicKey }),
-    revokeKey: (stage) => request("DELETE", `${stage}/key`),
-    setStatus: (stage, status) => request("PUT", `${stage}/status`, { status }),
+    read: (stage) => request("GET", [stage], undefined, { allowUnknown: true }),
+    registerKey: (stage, publicKey) => request("PUT", [stage, "key"], { public_key: publicKey }),
+    revokeKey: (stage) => request("DELETE", [stage, "key"]),
+    setStatus: (stage, status) => request("PUT", [stage, "status"], { status }),
   };
 }

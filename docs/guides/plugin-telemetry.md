@@ -16,7 +16,7 @@ gq telemetry revoke <staging|production>
 gq telemetry off <staging|production>
 gq telemetry on <staging|production>
 gq telemetry status <staging|production> [--json]
-gq telemetry ploi <staging|production> [--dry-run]
+gq telemetry ploi production [--dry-run]
 ```
 
 The stage is `staging` or `production`. Local and dev never get a credential,
@@ -31,13 +31,16 @@ Staging sends first.
 ## The credential
 
 An Ed25519 key pair, new every time: the registry never accepts a key twice.
-The Site ID is the Site's `gq.ops.json` `project`.
+The Site ID is the Site's `gq.ops.json` `project`, which must match the
+registry's Site ID pattern: lowercase letters, digits and hyphens, 1–63
+characters, starting and ending with a letter or digit. `gq telemetry` refuses
+any other `project` before it reads or changes anything.
 
-| Where                                                 | What                                                                                                                                           |
-| ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| The Site's Sigillo environment named after the stage  | `GQ_TELEMETRY_PRIVATE_KEY` (the 32-byte private key seed, standard base64) and `GQ_TELEMETRY_KEY_ID` (lowercase hex SHA-256 of the public key) |
-| The Ploi site's `.env`, then the CMS, after a release | the same two lines, beside the collector's other settings (see [Deliver it to the CMS](#deliver-it-to-the-cms))                                |
-| `gq-telemetry`'s Site registry                        | the public key, for the Site ID and stage                                                                                                      |
+| Where                                                 | What                                                                                                                                                                 |
+| ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The Site's Sigillo environment named after the stage  | `GQ_TELEMETRY_PRIVATE_KEY`: the 32-byte private key seed, standard base64. Only that: its key ID (lowercase hex SHA-256 of the public key) is always derived from it |
+| The Ploi site's `.env`, then the CMS, after a release | the private key and its derived key ID, beside the collector's other settings (see [Deliver it to the CMS](#deliver-it-to-the-cms))                                  |
+| `gq-telemetry`'s Site registry                        | the public key, for the Site ID and stage                                                                                                                            |
 
 The stage's Sigillo environment is the one `gq.ops.json`
 `sigillo.environments` maps `staging` or `production` to. Map it first; `gq`
@@ -47,14 +50,18 @@ the Site's repository. The key ID isn't secret and is printed.
 
 ## Provision, rotate and revoke
 
-`provision` creates the key pair, stores both secrets in the stage's Sigillo,
-then registers the public key. It refuses a stage that already has a key.
+`provision` creates the key pair, stores the private key in the stage's
+Sigillo, then registers the public key. If Sigillo doesn't store it, nothing
+is registered, and the message gives Sigillo's exit code, never its output. It refuses a stage that already has a key.
 Rotate that one instead.
 
 `rotate` does the same for a stage that has a key. Registering the new key
 revokes the old one at once, for this Site and stage only. Until the new key
 reaches the CMS, its sends get `401` and stay buffered for up to 7 days, so
-deliver it straight away:
+deliver it straight away. The old key is replaced only once the new one is
+stored: if registering fails, the old key and the CMS that has it keep
+working, `status` reports the stored key as unregistered, and rotating again
+recovers.
 
 ```sh
 gq telemetry rotate production
@@ -63,37 +70,43 @@ pnpm ploi:release
 ```
 
 `revoke` revokes the stage's key and leaves it with none. The receiver then
-rejects the Site's snapshots until `provision` issues a new key. The
-revoked key stays in Sigillo and in the CMS, where it is useless.
+rejects the Site's snapshots until `provision` issues a new key. The revoked
+key stays in Sigillo, where it is useless. `ploi` empties it from the CMS.
 
 ## Deliver it to the CMS
 
-`gq telemetry ploi <stage>` sets the lines gq-config's collector reads
+`gq telemetry ploi production` sets the lines gq-config's collector reads
 ([gq-config#45](https://github.com/Quick-Release/gq-config/pull/45)) in the
 Ploi site's `.env`, leaving every other line as it is:
 
-| Line                       | Value                                                                                        |
-| -------------------------- | -------------------------------------------------------------------------------------------- |
-| `GQ_TELEMETRY_PRIVATE_KEY` | the stage's private key, from its Sigillo environment                                        |
-| `GQ_TELEMETRY_KEY_ID`      | its key ID, from the same place. The collector sends nothing when it doesn't match the key   |
-| `GQ_TELEMETRY_SITE_ID`     | `gq.ops.json` `project`. Required: the CMS has no other source for it                        |
-| `GQ_TELEMETRY_URL`         | the receiver's origin, `GQ_TELEMETRY_RECEIVER_URL` from GQ Platform `ops`                    |
-| `GQ_TELEMETRY_DISABLED`    | `1` while the stage is switched off in the registry, emptied once it's on again; else absent |
+| Line                       | Value                                                                                                        |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `GQ_TELEMETRY_PRIVATE_KEY` | production's private key, from its Sigillo environment; emptied while it has no registered key               |
+| `GQ_TELEMETRY_KEY_ID`      | its key ID, derived from it. The collector sends nothing when it doesn't match the key; emptied with the key |
+| `GQ_TELEMETRY_SITE_ID`     | `gq.ops.json` `project`. Required: the CMS has no other source for it                                        |
+| `GQ_TELEMETRY_URL`         | the receiver's origin, `GQ_TELEMETRY_RECEIVER_URL` from GQ Platform `ops`                                    |
+| `GQ_TELEMETRY_DISABLED`    | `1` while the stage is switched off in the registry, emptied once it's on again; else absent                 |
 
-`ploi` refuses, changing nothing, unless the key ID in Sigillo is the one the
-registry holds for the stage, so it never delivers a revoked or stale key.
+While the registry holds a key, `ploi` refuses, changing nothing, unless the
+key ID of the private key in Sigillo is that key, so it never delivers a stale
+key. After `revoke` it needs no key: it empties the credential lines, and
+still sets the off switch.
 The collector takes the stage from WordPress's environment type. The names
 are defined once, in `src/telemetry/credential.mjs`. The next CMS release
 copies the `.env` into the CMS. It needs the Ploi
 token, so run it through `gq sigillo run staging`. It always reads the named
 stage's credential from Sigillo, never from the command's environment, which
 under `gq sigillo run staging` holds staging's. `--dry-run` shows which lines
-would change, never their values.
+would change, never their values. If Ploi refuses the update, the message
+gives its HTTP status, never its answer, which may repeat the `.env`.
 
-`gq.ops.json` names one Ploi site, the Site's one CMS, so it holds one stage's
-credential at a time. Deliver the stage that CMS is: `production` once the
-Site is live. A key is bound to its stage, and the receiver rejects a
-snapshot whose stage isn't the key's (`400 site_mismatch`).
+`gq.ops.json` names one Ploi site, the Site's one CMS, which is production once
+the Site is live, so `ploi` delivers production only and refuses `staging`
+before it reads or changes anything. A key is bound to its stage, and the
+receiver rejects a snapshot whose stage isn't the key's
+(`400 site_mismatch`). `gq ploi api environment.get-env-from-site` prints the
+`.env` with every secret-named value, the telemetry key among them, shown as
+`[redacted]`.
 
 ## Switch a Site off or on
 
@@ -118,9 +131,9 @@ the receiver rejects it, so nothing is stored either way.
 
 ## Check
 
-`gq telemetry status <stage>` reads the registry's record and the key ID in the
-stage's Sigillo. It passes (exit 0) when the registered key is the one Sigillo
-keeps, and says so when the stage is switched off. It fails when the stage
+`gq telemetry status <stage>` reads the registry's record and the private key
+in the stage's Sigillo, and derives its key ID. It passes (exit 0) when the
+registered key is the one Sigillo keeps, and says so when the stage is switched off. It fails when the stage
 isn't registered, has no key, or Sigillo keeps a different key. Rotate to
 repair that. `--json` prints `siteId`, `stage`, `registered`, `status`,
 `keyId`, `sigilloKeyId` and `ok`.
@@ -142,10 +155,13 @@ Platform `ops` (see
 | `GQ_TELEMETRY_RECEIVER_URL`           | the receiver's public HTTPS origin, which `ploi` gives the CMS as `GQ_TELEMETRY_URL` |
 
 `gq` reads them per command with your own Sigillo login. GQ Platform `ops`
-wins over a Site's own copy, which is used only while `ops` can't give the
-name, with a warning on stderr naming it, never its value
-([gq-platform ADR 0013](https://github.com/Quick-Release/gq-platform/blob/main/docs/adr/0013-fleet-registry-credentials-read-at-use-from-gq-platform-ops.md)). A refusal is reported by the registry's error
-code (`access_denied`, `key_already_used`, …), never with the token.
+wins over a Site's own copy, which is used only while `ops` can't give them,
+with a warning on stderr naming them, never their values. The registry's
+address, Client ID and Secret are one unit, always taken whole from one
+source, so the fleet's token is never sent to a Site's address. gq never
+follows a redirect from the registry, so the token can't be forwarded
+([gq-platform ADR 0013](https://github.com/Quick-Release/gq-platform/blob/main/docs/adr/0013-fleet-registry-credentials-read-at-use-from-gq-platform-ops.md)). A refusal is reported by the registry's
+error code (`access_denied`, `key_already_used`, …), never with the token.
 
 While a Site is offboarded, `provision`, `rotate`, `on` and `ploi` refuse.
 `revoke`, `off` and `status` still work.

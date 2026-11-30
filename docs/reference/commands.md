@@ -80,7 +80,7 @@ gq site check --local [--json]
 gq telemetry provision | rotate | revoke <staging|production>
 gq telemetry off | on <staging|production>
 gq telemetry status <staging|production> [--json]
-gq telemetry ploi <staging|production> [--dry-run]
+gq telemetry ploi production [--dry-run]
 
 gq offboard [--dry-run] [--yes]
 gq offboard --restore [--dry-run] [--yes]

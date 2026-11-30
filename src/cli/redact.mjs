@@ -2,7 +2,9 @@
 // every string and number under a field named as a secret (`password`,
 // `private_key`, `apiToken`), and secret query parameters such as Ploi's
 // deploy webhook `?token=` in any other string. Booleans and nulls stay, since
-// they hold no secret and say whether one is set.
+// they hold no secret and say whether one is set. A .env in a string (Ploi's
+// site .env) keeps every line, with the value of each secret-named variable
+// masked (`DB_PASSWORD`, `AUTH_SALT`, `GQ_TELEMETRY_PRIVATE_KEY`).
 export const REDACTED = "[redacted]";
 
 // A name is secret when one of its words is one of these, so `api_key`,
@@ -13,9 +15,13 @@ const SECRET_FIELD_WORDS = new Set([
 ]);
 const SECRET_QUERY_WORDS = new Set(["token", "key", "secret", "signature"]);
 const SECRET_ELEMENT_WORDS = new Set([...SECRET_FIELD_WORDS, "signature"]);
+// WordPress's salts are as secret as its keys.
+const SECRET_VARIABLE_WORDS = new Set([...SECRET_FIELD_WORDS, "salt", "salts"]);
 
 export function redactSecrets(value, { secret = false } = {}) {
-  if (typeof value === "string") return secret ? REDACTED : redactQueryParameters(value);
+  if (typeof value === "string") {
+    return secret ? REDACTED : redactDotenvValues(redactQueryParameters(value));
+  }
   if (typeof value === "number") return secret ? REDACTED : value;
   if (Array.isArray(value)) return value.map((entry) => redactSecrets(entry, { secret }));
   if (value && typeof value === "object") {
@@ -35,6 +41,14 @@ export function redactSecrets(value, { secret = false } = {}) {
 export function redactText(text) {
   return redactQueryParameters(text).replace(/<([A-Za-z][\w-]*)>([^<]*)<\/\1>/g, (match, name) =>
     isSecretName(name, SECRET_ELEMENT_WORDS) ? `<${name}>${REDACTED}</${name}>` : match,
+  );
+}
+
+// `NAME=value` lines (dotenv: an uppercase name, optionally `export`ed) whose
+// name is a secret's: the value is masked, the line kept.
+function redactDotenvValues(text) {
+  return text.replace(/^(\s*(?:export\s+)?)([A-Z][A-Z0-9_]*)=(.*)$/gmu, (match, prefix, name) =>
+    isSecretName(name, SECRET_VARIABLE_WORDS) ? `${prefix}${name}=${REDACTED}` : match,
   );
 }
 
