@@ -3,12 +3,9 @@
 // status. It sits behind a Cloudflare Access application that admits one
 // service token, whose Client ID and Secret gq sends on every request.
 //
-// The registry's address and service token are the fleet's, kept once in GQ
-// Platform `ops` beside the CI App and the registry logins. gq reads them per
-// command, into memory, through the Site's Sigillo CLI and the operator's own
-// login; values already in the command's environment win.
+// The registry's address and service token are the fleet's (fleet.mjs).
 
-import { PLATFORM_LOCATION, PLATFORM_SIGILLO, platformSecrets } from "../sigillo/platform.mjs";
+import { httpsOrigin, readFleetSettings } from "./fleet.mjs";
 
 const REGISTRY_URL = "GQ_TELEMETRY_REGISTRY_URL";
 const REGISTRY_CLIENT_ID = "GQ_TELEMETRY_REGISTRY_CLIENT_ID";
@@ -20,8 +17,8 @@ const SETTINGS = [REGISTRY_URL, REGISTRY_CLIENT_ID, REGISTRY_CLIENT_SECRET];
 // record ({ site_id, stage, status, key_id, updated_at }). `read` resolves to
 // null for a Site and stage never registered.
 export async function connectRegistry({ context, env, exec, fetch }, siteId) {
-  const settings = await readSettings({ context, env, exec });
-  const origin = registryOrigin(settings[REGISTRY_URL]);
+  const settings = await readFleetSettings({ context, env, exec }, SETTINGS);
+  const origin = httpsOrigin(REGISTRY_URL, settings[REGISTRY_URL]);
   const headers = {
     Accept: "application/json",
     "Content-Type": "application/json",
@@ -53,45 +50,4 @@ export async function connectRegistry({ context, env, exec, fetch }, siteId) {
     revokeKey: (stage) => request("DELETE", `${stage}/key`),
     setStatus: (stage, status) => request("PUT", `${stage}/status`, { status }),
   };
-}
-
-async function readSettings({ context, env, exec }) {
-  const given = (name) => (context.env?.[name] ?? env[name])?.trim();
-  const settings = Object.fromEntries(SETTINGS.map((name) => [name, given(name)]));
-  const missing = SETTINGS.filter((name) => !settings[name]);
-  if (missing.length === 0) return settings;
-
-  let platform;
-  try {
-    platform = await platformSecrets({ context, env, exec });
-  } catch {
-    platform = null;
-  }
-  for (const name of missing) {
-    try {
-      settings[name] = platform ? await platform.get(name) : "";
-    } catch {
-      settings[name] = "";
-    }
-  }
-  const unread = SETTINGS.filter((name) => !settings[name]);
-  if (unread.length > 0) {
-    // Never repeats Sigillo's stderr (untrusted output).
-    throw new Error(
-      `${unread.join(", ")} couldn't be read from ${PLATFORM_LOCATION}: check your Sigillo login can read it ` +
-        `(npx sigillo secrets --project ${PLATFORM_SIGILLO.projectId} --env ${PLATFORM_SIGILLO.environment}).`,
-    );
-  }
-  return settings;
-}
-
-function registryOrigin(value) {
-  let url;
-  try {
-    url = new URL(value);
-  } catch {
-    url = null;
-  }
-  if (url?.protocol !== "https:") throw new Error(`${REGISTRY_URL} must be an HTTPS URL.`);
-  return url.origin;
 }

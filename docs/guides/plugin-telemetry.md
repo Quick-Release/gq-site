@@ -36,12 +36,8 @@ The Site ID is the Site's `gq.ops.json` `project`.
 | Where                                                 | What                                                                                                                                           |
 | ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
 | The Site's Sigillo environment named after the stage  | `GQ_TELEMETRY_PRIVATE_KEY` (the 32-byte private key seed, standard base64) and `GQ_TELEMETRY_KEY_ID` (lowercase hex SHA-256 of the public key) |
-| The Ploi site's `.env`, then the CMS, after a release | the same two lines, where gq-config's collector reads them                                                                                     |
+| The Ploi site's `.env`, then the CMS, after a release | the same two lines, where gq-config's collector reads them (see [Deliver it to the CMS](#deliver-it-to-the-cms))                               |
 | `gq-telemetry`'s Site registry                        | the public key, for the Site ID and stage                                                                                                      |
-
-These two names are **placeholders** until gq-config's collector
-([gq-platform #319](https://github.com/Quick-Release/gq-platform/issues/319))
-settles its own. They are defined once, in `src/telemetry/credential.mjs`.
 
 The stage's Sigillo environment is the one `gq.ops.json`
 `sigillo.environments` maps `staging` or `production` to. Map it first; `gq`
@@ -72,9 +68,21 @@ revoked key stays in Sigillo and in the CMS, where it is useless.
 
 ## Deliver it to the CMS
 
-`gq telemetry ploi <stage>` reads the stage's credential from Sigillo and
-sets those two lines of the Ploi site's `.env`, leaving every other line as it
-is. The next CMS release copies the `.env` into the CMS. It needs the Ploi
+`gq telemetry ploi <stage>` sets the lines gq-config's collector reads
+([gq-config#45](https://github.com/Quick-Release/gq-config/pull/45)) in the
+Ploi site's `.env`, leaving every other line as it is:
+
+| Line                       | Value                                                                                        |
+| -------------------------- | -------------------------------------------------------------------------------------------- |
+| `GQ_TELEMETRY_PRIVATE_KEY` | the stage's private key, from its Sigillo environment                                        |
+| `GQ_TELEMETRY_KEY_ID`      | its key ID, from the same place. The collector sends nothing when it doesn't match the key   |
+| `GQ_TELEMETRY_SITE_ID`     | `gq.ops.json` `project`. Required: the CMS has no other source for it                        |
+| `GQ_TELEMETRY_URL`         | the receiver's origin, `GQ_TELEMETRY_RECEIVER_URL` from GQ Platform `ops`                    |
+| `GQ_TELEMETRY_DISABLED`    | `1` while the stage is switched off in the registry, emptied once it's on again; else absent |
+
+The collector takes the stage from WordPress's environment type. The names
+are defined once, in `src/telemetry/credential.mjs`. The next CMS release
+copies the `.env` into the CMS. It needs the Ploi
 token, so run it through `gq sigillo run staging`. It always reads the named
 stage's credential from Sigillo, never from the command's environment, which
 under `gq sigillo run staging` holds staging's. `--dry-run` shows which lines
@@ -89,9 +97,22 @@ snapshot whose stage isn't the key's (`400 site_mismatch`).
 
 `off` and `on` set the stage's status in the registry. The receiver rejects
 snapshots from a stage that is off, and the key is kept, so `on` needs no new
-credential. To switch a Site off completely, switch off both stages. This is
-the receiver's half of the per-Site off switch. The setting that stops the
-collector on the Site itself belongs to gq-config.
+credential. To switch a Site off completely, switch off both stages.
+
+That is the receiver's half of the per-Site off switch. The Site's own half,
+which stops collection and sending on the CMS (ADR 0016, decision 9), is
+`GQ_TELEMETRY_DISABLED`. `gq telemetry ploi` sets it from the registry's
+status, so the registry stays the one place a stage is switched:
+
+```sh
+gq telemetry off production
+gq sigillo run staging -- gq telemetry ploi production
+pnpm ploi:release
+```
+
+Switching back on is the same with `on`: `ploi` then empties
+`GQ_TELEMETRY_DISABLED`. Until the release lands, the CMS keeps sending and
+the receiver rejects it, so nothing is stored either way.
 
 ## Check
 
@@ -107,14 +128,16 @@ repair that. `--json` prints `siteId`, `stage`, `registered`, `status`,
 The registry is behind a Cloudflare Access application that admits one
 service token. `gq` sends its Client ID and Secret as `CF-Access-Client-Id`
 and `CF-Access-Client-Secret` on every request. The registry's address and
-token are the fleet's, kept once in GQ Platform `ops` (see
+token, and the receiver's public origin, are the fleet's, kept once in GQ
+Platform `ops` (see
 [Sigillo secrets](secrets.md#gq-platform-ops-the-telemetry-registry)):
 
-| Secret                                | What it is                               |
-| ------------------------------------- | ---------------------------------------- |
-| `GQ_TELEMETRY_REGISTRY_URL`           | the registry's HTTPS origin              |
-| `GQ_TELEMETRY_REGISTRY_CLIENT_ID`     | the Access service token's Client ID     |
-| `GQ_TELEMETRY_REGISTRY_CLIENT_SECRET` | the Access service token's Client Secret |
+| Secret                                | What it is                                                                           |
+| ------------------------------------- | ------------------------------------------------------------------------------------ |
+| `GQ_TELEMETRY_REGISTRY_URL`           | the registry's HTTPS origin                                                          |
+| `GQ_TELEMETRY_REGISTRY_CLIENT_ID`     | the Access service token's Client ID                                                 |
+| `GQ_TELEMETRY_REGISTRY_CLIENT_SECRET` | the Access service token's Client Secret                                             |
+| `GQ_TELEMETRY_RECEIVER_URL`           | the receiver's public HTTPS origin, which `ploi` gives the CMS as `GQ_TELEMETRY_URL` |
 
 `gq` reads them per command with your own Sigillo login. A value already in
 the command's environment wins. A refusal is reported by the registry's error

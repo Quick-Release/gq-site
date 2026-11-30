@@ -15,6 +15,7 @@ import {
 } from "../support/fixture-site.mjs";
 
 const REGISTRY_URL = "https://telemetry-registry.example.test";
+const RECEIVER_URL = "https://telemetry.example.test";
 const ACCESS = Object.freeze({ id: "access-client.access", secret: "access-client-secret" });
 const PLATFORM = Object.freeze({ projectId: "01M5Z0QYDH1PPN7N3C4A7KZAXJ", env: "ops" });
 const SITE_PROJECT = "SITE123";
@@ -63,6 +64,7 @@ function fakeSigillo({ platform = true } = {}) {
     ops.set("GQ_TELEMETRY_REGISTRY_URL", REGISTRY_URL);
     ops.set("GQ_TELEMETRY_REGISTRY_CLIENT_ID", ACCESS.id);
     ops.set("GQ_TELEMETRY_REGISTRY_CLIENT_SECRET", ACCESS.secret);
+    ops.set("GQ_TELEMETRY_RECEIVER_URL", RECEIVER_URL);
   }
   const exec = recordingExec(({ command, args, input }) => {
     assert.ok(command.endsWith(SIGILLO_BIN), `unexpected child: ${command}`);
@@ -447,13 +449,20 @@ test("telemetry ploi gives the Ploi site's CMS the stage's credential from Sigil
   assert.equal(result.code, 0, result.stderr);
   assert.equal(
     registry.ploi.env,
-    `${PLOI_ENV}${PRIVATE_KEY}='${production.get(PRIVATE_KEY)}'\n${KEY_ID}='${production.get(KEY_ID)}'\n`,
+    PLOI_ENV +
+      `${PRIVATE_KEY}='${production.get(PRIVATE_KEY)}'\n` +
+      `${KEY_ID}='${production.get(KEY_ID)}'\n` +
+      `GQ_TELEMETRY_SITE_ID='fixture-site'\n` +
+      `GQ_TELEMETRY_URL='${RECEIVER_URL}'\n`,
   );
   assertNeverShown(result, sigillo, production.get(PRIVATE_KEY));
 
   const again = await run(["telemetry", "ploi", "production"], stagingEnv);
   assert.equal(again.code, 0, again.stderr);
-  assert.match(again.stdout, /already has fixture-site production's telemetry credential/u);
+  assert.match(
+    again.stdout,
+    /already has fixture-site production's telemetry settings, switched on/u,
+  );
   const patches = registry.fetch.requests.filter(({ method }) => method === "PATCH");
   assert.equal(patches.length, 1);
 });
@@ -573,4 +582,54 @@ test("an offboarded Site refuses to issue, deliver or switch on a credential, an
   assert.equal(registry.sites.get("fixture-site/staging").publicKey, null);
   const status = await run(["telemetry", "status", "staging"]);
   assert.match(status.stdout, /fixture-site staging has no key/u);
+});
+
+test("telemetry ploi mirrors the stage's off switch to the CMS, and clears it when the stage is on again", async () => {
+  const fixture = await site();
+  const sigillo = fakeSigillo();
+  const registry = fakeRegistry({ ploiEnv: PLOI_ENV });
+  const run = (argv) =>
+    fixture.run(argv, {
+      env: { PLOI_API_TOKEN: "ploi-secret" },
+      fetch: registry.fetch,
+      exec: sigillo,
+    });
+  assert.equal((await run(["telemetry", "provision", "production"])).code, 0);
+  assert.equal((await run(["telemetry", "ploi", "production"])).code, 0);
+  assert.doesNotMatch(
+    registry.ploi.env,
+    /GQ_TELEMETRY_DISABLED/u,
+    "an active stage adds no switch",
+  );
+
+  assert.equal((await run(["telemetry", "off", "production"])).code, 0);
+  const off = await run(["telemetry", "ploi", "production"]);
+  assert.equal(off.code, 0, off.stderr);
+  assert.match(off.stdout, /~ GQ_TELEMETRY_DISABLED/u);
+  assert.match(registry.ploi.env, /^GQ_TELEMETRY_DISABLED='1'$/mu);
+
+  assert.equal((await run(["telemetry", "on", "production"])).code, 0);
+  const on = await run(["telemetry", "ploi", "production"]);
+  assert.equal(on.code, 0, on.stderr);
+  assert.match(registry.ploi.env, /^GQ_TELEMETRY_DISABLED=''$/mu);
+});
+
+test("telemetry ploi names a receiver URL GQ Platform ops lacks, and changes nothing", async () => {
+  const fixture = await site();
+  const sigillo = fakeSigillo();
+  const registry = fakeRegistry({ ploiEnv: PLOI_ENV });
+  const run = (argv) =>
+    fixture.run(argv, {
+      env: { PLOI_API_TOKEN: "ploi-secret" },
+      fetch: registry.fetch,
+      exec: sigillo,
+    });
+  assert.equal((await run(["telemetry", "provision", "staging"])).code, 0);
+  sigillo.secrets(PLATFORM.env, PLATFORM.projectId).delete("GQ_TELEMETRY_RECEIVER_URL");
+
+  const result = await run(["telemetry", "ploi", "staging"]);
+
+  assert.equal(result.code, 1);
+  assert.match(result.stderr, /GQ_TELEMETRY_RECEIVER_URL couldn't be read from GQ Platform ops/u);
+  assert.equal(registry.ploi.env, PLOI_ENV);
 });

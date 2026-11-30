@@ -9,10 +9,11 @@ All notable changes to `@getquick/site` are recorded here. Versions follow
   ADR 0016) for staging or production, never local or dev: `provision`,
   `rotate` and `revoke` a per-Site Ed25519 key in `gq-telemetry`'s Site
   registry, `off` and `on` switch a stage, `status` checks the registry
-  against the Site's Sigillo, and `ploi` delivers the key to the CMS's
-  `.env`. The private key lives only in the stage's Sigillo environment and
-  the CMS. The registry's Access service token is read from GQ Platform
-  `ops`. See [Plugin telemetry credential](docs/guides/plugin-telemetry.md).
+  against the Site's Sigillo, and `ploi` gives the CMS's `.env` what
+  gq-config's collector reads: the key, the Site ID, the receiver's origin
+  and the Site's off switch, mirrored from the registry. The private key lives only in the stage's Sigillo environment and
+  the CMS. The registry's Access service token and the receiver's origin are
+  read from GQ Platform `ops`. See [Plugin telemetry credential](docs/guides/plugin-telemetry.md).
 
 ## 0.45.2 — 2026-11-29
 

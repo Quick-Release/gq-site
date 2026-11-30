@@ -124,14 +124,15 @@ Never copy either into a Site's Sigillo, `.env` or `~/.config/gq/ops.env`.
 ## GQ Platform `ops`: the telemetry registry
 
 `gq telemetry` changes `gq-telemetry`'s Site registry through a Cloudflare
-Access service token that's the fleet's, not a Site's. It lives once in GQ
-Platform `ops`:
+Access service token that's the fleet's, not a Site's. The token and the
+receiver's origin live once in GQ Platform `ops`:
 
-| Secret                                | What it is                               | Read by        |
-| ------------------------------------- | ---------------------------------------- | -------------- |
-| `GQ_TELEMETRY_REGISTRY_URL`           | the registry's HTTPS origin              | `gq telemetry` |
-| `GQ_TELEMETRY_REGISTRY_CLIENT_ID`     | the Access service token's Client ID     | `gq telemetry` |
-| `GQ_TELEMETRY_REGISTRY_CLIENT_SECRET` | the Access service token's Client Secret | `gq telemetry` |
+| Secret                                | What it is                                                                | Read by                                              |
+| ------------------------------------- | ------------------------------------------------------------------------- | ---------------------------------------------------- |
+| `GQ_TELEMETRY_REGISTRY_URL`           | the registry's HTTPS origin                                               | `gq telemetry`                                       |
+| `GQ_TELEMETRY_REGISTRY_CLIENT_ID`     | the Access service token's Client ID                                      | `gq telemetry`                                       |
+| `GQ_TELEMETRY_REGISTRY_CLIENT_SECRET` | the Access service token's Client Secret                                  | `gq telemetry`                                       |
+| `GQ_TELEMETRY_RECEIVER_URL`           | the receiver's public HTTPS origin (not a secret, kept beside the others) | `gq telemetry ploi`, as the CMS's `GQ_TELEMETRY_URL` |
 
 `gq` reads them per command, with your own Sigillo login, and a value in the
 command's environment wins. Never copy them into a Site. A Site's own Plugin

@@ -17,15 +17,19 @@
 
 import { printValue } from "../cli/output.mjs";
 import { createReporter } from "../cli/reporter.mjs";
-import { applyEnv } from "../dotenv-text.mjs";
+import { applyEnv, parseDotenv } from "../dotenv-text.mjs";
 import { createPloiServerClient } from "../ploi/server-client.mjs";
 import { sigilloSecrets } from "../sigillo/client.mjs";
 import {
   generateCredential,
+  TELEMETRY_DISABLED,
   TELEMETRY_KEY_ID,
   TELEMETRY_PRIVATE_KEY,
+  TELEMETRY_SITE_ID,
+  TELEMETRY_URL,
   TELEMETRY_STAGES,
 } from "./credential.mjs";
+import { httpsOrigin, readFleetSettings, RECEIVER_URL } from "./fleet.mjs";
 import { connectRegistry } from "./registry.mjs";
 
 // The Site's local and development environments, refused by name.
@@ -146,9 +150,11 @@ function runSwitch(status) {
     await existingRecord(registry, siteId, stage);
     await registry.setStatus(stage, status);
     ui.outro(
-      status === "off"
-        ? `${siteId} ${stage} is switched off: the receiver rejects its snapshots. Its key is kept.`
-        : `${siteId} ${stage} is switched on.`,
+      `${
+        status === "off"
+          ? `${siteId} ${stage} is switched off: the receiver rejects its snapshots. Its key is kept.`
+          : `${siteId} ${stage} is switched on.`
+      } To switch the CMS itself, run gq sigillo run staging -- gq telemetry ploi ${stage}, then a CMS release.`,
     );
     return 0;
   };
@@ -198,12 +204,14 @@ async function runStatus({ context, parsed, env, exec, fetch, io, stage }) {
   return problem ? 1 : 0;
 }
 
-// Sets the stage's credential, read from its Sigillo environment, as two lines
-// of the Ploi site's .env, leaving every other line as it is; the next CMS
-// release copies the .env into the CMS, where the collector reads it. Never
-// takes the credential from the command's environment: under
-// `gq sigillo run staging` that is staging's, whatever stage was asked for.
-// Idempotent.
+// Gives the Ploi site's CMS what gq-config's collector needs for the stage,
+// as lines of its .env, leaving every other line as it is: the credential,
+// read from the stage's Sigillo environment, the Site ID, the receiver's
+// origin from GQ Platform `ops`, and the Site's own off switch, mirroring the
+// stage's status in the registry (set while it is off, cleared once it is on
+// again). The next CMS release copies the .env into the CMS. Never takes the
+// credential from the command's environment: under `gq sigillo run staging`
+// that is staging's, whatever stage was asked for. Idempotent.
 async function runPloi({ context, parsed, env, exec, fetch, io, interactive, stage }) {
   const ops = context.config;
   const siteId = ops.project;
@@ -228,6 +236,9 @@ async function runPloi({ context, parsed, env, exec, fetch, io, interactive, sta
       `Sigillo ${secrets.name} has no ${TELEMETRY_PRIVATE_KEY} and ${TELEMETRY_KEY_ID}: run gq telemetry provision ${stage} first.`,
     );
   }
+  const receiver = await readFleetSettings({ context, env, exec }, [RECEIVER_URL]);
+  const registry = await connectRegistry({ context, env, exec, fetch }, siteId);
+  const switchedOff = (await registry.read(stage))?.status === "off";
 
   const ui = createReporter(io, interactive);
   ui.intro(`Ploi .env · Plugin telemetry ${siteId} ${stage}`);
@@ -237,9 +248,20 @@ async function runPloi({ context, parsed, env, exec, fetch, io, interactive, sta
   if (typeof current !== "string" || !current.trim()) {
     throw new Error("The Ploi site has no .env yet; run gq ploi provision first.");
   }
-  const { output, changed } = applyEnv(current, credential);
+  const offSwitch = switchedOff
+    ? { [TELEMETRY_DISABLED]: "1" }
+    : parseDotenv(current)[TELEMETRY_DISABLED]
+      ? { [TELEMETRY_DISABLED]: "" }
+      : {};
+  const { output, changed } = applyEnv(current, {
+    ...credential,
+    [TELEMETRY_SITE_ID]: siteId,
+    [TELEMETRY_URL]: httpsOrigin(RECEIVER_URL, receiver[RECEIVER_URL]),
+    ...offSwitch,
+  });
+  const state = switchedOff ? "switched off" : "switched on";
   if (changed.length === 0) {
-    ui.outro(`The Ploi .env already has ${siteId} ${stage}'s telemetry credential.`);
+    ui.outro(`The Ploi .env already has ${siteId} ${stage}'s telemetry settings, ${state}.`);
     return 0;
   }
   ui.note(changed.map((name) => `~ ${name}`).join("\n"), "Plan (values not shown)");
@@ -249,7 +271,7 @@ async function runPloi({ context, parsed, env, exec, fetch, io, interactive, sta
   }
   await client.request("PATCH", envPath, { content: output });
   ui.outro(
-    `Updated with key ${credential[TELEMETRY_KEY_ID]}. The next CMS release copies the .env into the CMS.`,
+    `Updated with key ${credential[TELEMETRY_KEY_ID]}, ${state}. The next CMS release copies the .env into the CMS.`,
   );
   return 0;
 }

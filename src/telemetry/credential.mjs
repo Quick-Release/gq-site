@@ -6,11 +6,19 @@
 import { createHash, generateKeyPairSync } from "node:crypto";
 
 // The names the credential has in the Site's Sigillo environment for its
-// stage and in the CMS's .env, where gq-config's collector reads it.
-// PLACEHOLDERS until gq-config's collector (gq-platform #319) settles its own
-// names; they are defined here and nowhere else.
+// stage and in the CMS's .env, where gq-config's collector reads it
+// (gq-config#45). The key ID is optional to the collector, which sends
+// nothing when it doesn't match the key.
 export const TELEMETRY_PRIVATE_KEY = "GQ_TELEMETRY_PRIVATE_KEY";
 export const TELEMETRY_KEY_ID = "GQ_TELEMETRY_KEY_ID";
+
+// The collector's other settings in the CMS's .env: the Site ID (gq.ops.json
+// `project`, required: the Site has no other source for it), the receiver's
+// origin (the collector adds /v1/snapshots) and the Site's own off switch
+// (any truthy value). The stage is WordPress's environment type.
+export const TELEMETRY_SITE_ID = "GQ_TELEMETRY_SITE_ID";
+export const TELEMETRY_URL = "GQ_TELEMETRY_URL";
+export const TELEMETRY_DISABLED = "GQ_TELEMETRY_DISABLED";
 
 // The stages that get a credential. Local and dev never do, so they can never
 // send.
