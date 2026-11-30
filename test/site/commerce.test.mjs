@@ -259,24 +259,26 @@ test("ploi provision's proxy-secret step reads the .env as Ploi answers it, and 
     assert.match(writes[0].body.content, /^DB_PASSWORD='pw'$/mu, "every other line is kept");
   }
 
-  const writes = [];
-  const unreadable = {
-    async request(method, path, body) {
-      if (method === "GET") return {};
-      writes.push({ method, path, body });
-      return {};
-    },
-  };
-  const step = proxyStep(
-    planActions({ ...config, storefrontProxySecret: SECRET }, provisioned(readyEnv)),
-  );
-  await assert.rejects(
-    applyAction(step, {
-      client: unreadable,
-      config: { ...config, storefrontProxySecret: SECRET },
-      state: provisioned(readyEnv),
-    }),
-    /couldn't read the Ploi site's \.env/u,
-  );
-  assert.equal(writes.length, 0);
+  for (const answer of [{}, { content: "" }, { content: "  \n" }]) {
+    const writes = [];
+    const unreadable = {
+      async request(method, path, body) {
+        if (method === "GET") return answer;
+        writes.push({ method, path, body });
+        return {};
+      },
+    };
+    const step = proxyStep(
+      planActions({ ...config, storefrontProxySecret: SECRET }, provisioned(readyEnv)),
+    );
+    await assert.rejects(
+      applyAction(step, {
+        client: unreadable,
+        config: { ...config, storefrontProxySecret: SECRET },
+        state: provisioned(readyEnv),
+      }),
+      /couldn't read the Ploi site's \.env/u,
+    );
+    assert.equal(writes.length, 0, JSON.stringify(answer));
+  }
 });

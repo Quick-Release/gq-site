@@ -47,6 +47,9 @@ function world({
   cmsEnv = [...BASE_ENV, ...MEDIA_LINES, FONTS_LINE],
   frontendHtml,
   cors = true,
+  // How Ploi answers GET .env: it documents `content`; the live API has
+  // answered `data`.
+  envField = "data",
 } = {}) {
   const state = {
     cors,
@@ -86,7 +89,7 @@ function world({
     if (hostname === "ploi.io") {
       assert.equal(headers.Authorization, `Bearer ${SECRETS.PLOI_API_TOKEN}`);
       if (method === "GET" && pathname === "/api/servers/12/sites/34/env") {
-        return { data: state.cmsEnv };
+        return { [envField]: state.cmsEnv };
       }
     }
     if (hostname === "account-1.r2.cloudflarestorage.com") {
@@ -502,4 +505,14 @@ test("a CMS without the Google Fonts key only warns, never showing a value", asy
   const withKey = await check([], { fetch: world().fetch });
   assert.equal(statuses(withKey.report)["google-fonts-key"], "ok");
   assertNoSecrets(withKey.stdout, withKey.stderr);
+});
+
+test("the media check reads the CMS's .env in the shape Ploi documents, { content }", async () => {
+  const { fetch } = world({ envField: "content" });
+  const fixture = await createFixtureSite({ ops: OPS });
+
+  const result = await fixture.run(["media", "check"], { env: SECRETS, fetch });
+
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(result.stdout, /Configured, not yet proven/u);
 });

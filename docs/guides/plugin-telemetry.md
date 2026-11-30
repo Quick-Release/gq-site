@@ -79,13 +79,13 @@ key stays in Sigillo, where it is useless. `ploi` empties it from the CMS.
 ([gq-config#45](https://github.com/Quick-Release/gq-config/pull/45)) in the
 Ploi site's `.env`, leaving every other line as it is:
 
-| Line                       | Value                                                                                                        |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `GQ_TELEMETRY_PRIVATE_KEY` | production's private key, from its Sigillo environment; emptied while the CMS is switched off                |
-| `GQ_TELEMETRY_KEY_ID`      | its key ID, derived from it. The collector sends nothing when it doesn't match the key; emptied with the key |
-| `GQ_TELEMETRY_SITE_ID`     | `gq.ops.json` `project`. Required: the CMS has no other source for it                                        |
-| `GQ_TELEMETRY_URL`         | the receiver's origin, `GQ_TELEMETRY_RECEIVER_URL` from GQ Platform `ops`                                    |
-| `GQ_TELEMETRY_DISABLED`    | `1` while the CMS is switched off (see below); emptied once it may send again; else absent                   |
+| Line                       | Value                                                                                                                                                   |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GQ_TELEMETRY_PRIVATE_KEY` | production's private key, from its Sigillo environment; emptied while the CMS is switched off                                                           |
+| `GQ_TELEMETRY_KEY_ID`      | its key ID, derived from it. The collector sends nothing when it doesn't match the key; emptied with the key                                            |
+| `GQ_TELEMETRY_SITE_ID`     | `gq.ops.json` `project`. Required: the CMS has no other source for it. Set when the credential is delivered, left as it is when the CMS is switched off |
+| `GQ_TELEMETRY_URL`         | the receiver's origin, `GQ_TELEMETRY_RECEIVER_URL` from GQ Platform `ops`. Set with the credential, like the Site ID                                    |
+| `GQ_TELEMETRY_DISABLED`    | `1` while the CMS is switched off (see below); emptied once it may send again; else absent                                                              |
 
 `ploi` switches the CMS off whenever it mustn't send: the stage is off in the
 registry, has no registered key (after `revoke`), or the Site is offboarded.

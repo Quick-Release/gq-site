@@ -427,7 +427,7 @@ export async function applyAction(action, context) {
       const envPath = `/sites/${siteId()}/env`;
       const current = ploiEnvText(await client.request("GET", envPath));
       // Never a replacement built from nothing: that would wipe the .env.
-      if (current === null) {
+      if (current === null || !current.trim()) {
         throw new Error(
           "gq couldn't read the Ploi site's .env, so it didn't change it; check it in Ploi and run gq ploi provision again.",
         );

@@ -349,9 +349,20 @@ test("ploi api masks secret .env values however they're written, and in a refuse
 
 test("ploi api masks each secret .env value even right after an empty or odd line", async () => {
   const fixture = await createFixtureSite();
-  const sentinels = ["seed-a", "pw-b", "salt-c", "secret-d", "token-e"];
+  const sentinels = [
+    ...["seed-a", "pw-b", "salt-c", "secret-d", "token-e"],
+    ...["nbsp-f", "paren-g", "comma-h", "semi-i", "escaped-j", "open-k", "tick-l", "wide-m"],
+  ];
   const fetch = recordingFetch(() => ({
     content: [
+      "NBSP_PASSWORD=\u00a0x nbsp-f",
+      "PAREN_SECRET=ab)paren-g",
+      "COMMA_SECRET=ab,comma-h",
+      "SEMI_SECRET=ab;semi-i",
+      "ESCAPED_SECRET=ab\\ escaped-j",
+      'OPEN_SECRET="unterminated open-k',
+      "TICK_SECRET=`tick-l`",
+      "WIDE_SECRET\u3000=\u3000wide-m",
       "EMPTY=",
       "GQ_TELEMETRY_PRIVATE_KEY=seed-a",
       "BLANK=''",
