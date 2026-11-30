@@ -16,8 +16,8 @@ const SETTINGS = [REGISTRY_URL, REGISTRY_CLIENT_ID, REGISTRY_CLIENT_SECRET];
 // `setStatus`, each for one stage, each resolving to the registry's Site
 // record ({ site_id, stage, status, key_id, updated_at }). `read` resolves to
 // null for a Site and stage never registered.
-export async function connectRegistry({ context, env, exec, fetch }, siteId) {
-  const settings = await readFleetSettings({ context, env, exec }, SETTINGS);
+export async function connectRegistry({ context, env, exec, fetch, io }, siteId) {
+  const settings = await readFleetSettings({ context, env, exec, io }, SETTINGS);
   const origin = httpsOrigin(REGISTRY_URL, settings[REGISTRY_URL]);
   const headers = {
     Accept: "application/json",

@@ -42,7 +42,13 @@ export const PLATFORM_ACCESS_REMEDY =
 
 // Resolves to { values, problem }: the names GQ Platform `ops` gave a value
 // for, and why any is missing (null when both were read). Never throws.
-export async function readPlatformRegistryCredentials(dependencies) {
+export function readPlatformRegistryCredentials(dependencies) {
+  return readPlatformValues(dependencies, REGISTRY_SECRETS);
+}
+
+// The same for any of the fleet's `names` in GQ Platform `ops`, such as Plugin
+// telemetry's (telemetry/fleet.mjs): { values, problem }, never throwing.
+export async function readPlatformValues(dependencies, names) {
   let platform;
   try {
     platform = await platformSecrets(dependencies);
@@ -50,25 +56,25 @@ export async function readPlatformRegistryCredentials(dependencies) {
     // gq.ops.json or package.json problems: gq's own messages, no secret.
     return { values: {}, problem: `${PLATFORM_LOCATION} can't be read: ${error.message}` };
   }
-  const reads = await Promise.allSettled(REGISTRY_SECRETS.map((name) => platform.get(name)));
+  const reads = await Promise.allSettled(names.map((name) => platform.get(name)));
   const values = {};
   for (const [index, read] of reads.entries()) {
-    if (read.status === "fulfilled" && read.value) values[REGISTRY_SECRETS[index]] = read.value;
+    if (read.status === "fulfilled" && read.value) values[names[index]] = read.value;
   }
-  const unread = REGISTRY_SECRETS.filter((name) => !values[name]);
+  const unread = names.filter((name) => !values[name]);
   if (unread.length === 0) return { values, problem: null };
 
   // A name it lacks, or a project this login can't read: the listing tells.
-  let names;
+  let listed;
   try {
-    names = await platform.names();
+    listed = await platform.names();
   } catch {
     return {
       values,
       problem: `your Sigillo login can't read ${PLATFORM_LOCATION}: ${PLATFORM_ACCESS_REMEDY}`,
     };
   }
-  const absent = unread.filter((name) => !names.has(name));
+  const absent = unread.filter((name) => !listed.has(name));
   if (absent.length > 0) {
     return {
       values,

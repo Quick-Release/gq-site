@@ -82,7 +82,7 @@ function runIssue(action) {
     const siteId = context.config.project;
     const ui = createReporter(io, interactive);
     ui.intro(`Plugin telemetry · ${action} ${siteId} ${stage}`);
-    const registry = await connectRegistry({ context, env, exec, fetch }, siteId);
+    const registry = await connectRegistry({ context, env, exec, fetch, io }, siteId);
     const secrets = await sigilloSecrets({ context, env, exec }, stage);
 
     const current = (await registry.read(stage))?.key_id ?? null;
@@ -130,7 +130,7 @@ async function runRevoke({ context, env, exec, fetch, io, interactive, stage }) 
   const siteId = context.config.project;
   const ui = createReporter(io, interactive);
   ui.intro(`Plugin telemetry · revoke ${siteId} ${stage}`);
-  const registry = await connectRegistry({ context, env, exec, fetch }, siteId);
+  const registry = await connectRegistry({ context, env, exec, fetch, io }, siteId);
   const { key_id: revoked } = await existingRecord(registry, siteId, stage);
   await registry.revokeKey(stage);
   ui.outro(
@@ -146,7 +146,7 @@ function runSwitch(status) {
     const siteId = context.config.project;
     const ui = createReporter(io, interactive);
     ui.intro(`Plugin telemetry · ${status === "off" ? "off" : "on"} ${siteId} ${stage}`);
-    const registry = await connectRegistry({ context, env, exec, fetch }, siteId);
+    const registry = await connectRegistry({ context, env, exec, fetch, io }, siteId);
     await existingRecord(registry, siteId, stage);
     await registry.setStatus(stage, status);
     ui.outro(
@@ -165,7 +165,7 @@ function runSwitch(status) {
 // switched off still passes, and says so.
 async function runStatus({ context, parsed, env, exec, fetch, io, stage }) {
   const siteId = context.config.project;
-  const registry = await connectRegistry({ context, env, exec, fetch }, siteId);
+  const registry = await connectRegistry({ context, env, exec, fetch, io }, siteId);
   const secrets = await sigilloSecrets({ context, env, exec }, stage);
   const record = await registry.read(stage);
   let sigilloKeyId;
@@ -237,8 +237,8 @@ async function runPloi({ context, parsed, env, exec, fetch, io, interactive, sta
       `Sigillo ${secrets.name} has no ${TELEMETRY_PRIVATE_KEY} and ${TELEMETRY_KEY_ID}: run gq telemetry provision ${stage} first.`,
     );
   }
-  const receiver = await readFleetSettings({ context, env, exec }, [RECEIVER_URL]);
-  const registry = await connectRegistry({ context, env, exec, fetch }, siteId);
+  const receiver = await readFleetSettings({ context, env, exec, io }, [RECEIVER_URL]);
+  const registry = await connectRegistry({ context, env, exec, fetch, io }, siteId);
   const record = await existingRecord(registry, siteId, stage);
   const kept = credential[TELEMETRY_KEY_ID];
   if (!record.key_id) {

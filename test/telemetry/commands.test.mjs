@@ -512,10 +512,44 @@ test("telemetry reads the registry's Access service token from GQ Platform ops, 
   assertNeverShown(result, sigillo, ACCESS.secret);
 });
 
-test("telemetry names registry settings GQ Platform ops lacks, and stores nothing; the command's environment wins", async () => {
+// gq-platform ADR 0013: GQ Platform `ops` wins over a Site's copy, which is
+// only a warned fallback while `ops` can't give the name.
+const SITE_COPY = Object.freeze({
+  GQ_TELEMETRY_REGISTRY_URL: "https://stale-registry.example.test",
+  GQ_TELEMETRY_REGISTRY_CLIENT_ID: "stale-client.access",
+  GQ_TELEMETRY_REGISTRY_CLIENT_SECRET: "stale-client-secret",
+  GQ_TELEMETRY_RECEIVER_URL: "https://stale-receiver.example.test",
+});
+
+test("GQ Platform ops wins over a Site's copy of the telemetry fleet settings, without a warning", async () => {
+  const fixture = await site();
+  const sigillo = fakeSigillo();
+  const registry = fakeRegistry({ ploiEnv: PLOI_ENV });
+  const run = (argv) =>
+    fixture.run(argv, {
+      env: { PLOI_API_TOKEN: "ploi-secret", ...SITE_COPY },
+      fetch: registry.fetch,
+      exec: sigillo,
+    });
+
+  const provision = await run(["telemetry", "provision", "production"]);
+  const ploi = await run(["telemetry", "ploi", "production"]);
+
+  assert.equal(provision.code, 0, provision.stderr);
+  assert.equal(ploi.code, 0, ploi.stderr);
+  for (const { url, headers } of registry.fetch.requests) {
+    if (url.startsWith("https://ploi.io")) continue;
+    assert.ok(url.startsWith(REGISTRY_URL), url);
+    assert.equal(headers["CF-Access-Client-Secret"], ACCESS.secret);
+  }
+  assert.match(registry.ploi.env, new RegExp(`^GQ_TELEMETRY_URL='${RECEIVER_URL}'$`, "mu"));
+  assert.doesNotMatch(provision.stderr + ploi.stderr, /warning|instead of the fleet's/u);
+});
+
+test("a Site's copy of the telemetry fleet settings is used only while GQ Platform ops lacks them, with a warning naming them", async () => {
   const fixture = await site();
   const sigillo = fakeSigillo({ platform: false });
-  const registry = fakeRegistry();
+  const registry = fakeRegistry({ ploiEnv: PLOI_ENV });
 
   const missing = await fixture.run(["telemetry", "provision", "staging"], {
     fetch: registry.fetch,
@@ -524,12 +558,12 @@ test("telemetry names registry settings GQ Platform ops lacks, and stores nothin
   assert.equal(missing.code, 1);
   assert.match(
     missing.stderr,
-    /GQ_TELEMETRY_REGISTRY_URL, GQ_TELEMETRY_REGISTRY_CLIENT_ID, GQ_TELEMETRY_REGISTRY_CLIENT_SECRET couldn't be read from GQ Platform ops/u,
+    /GQ_TELEMETRY_REGISTRY_URL, GQ_TELEMETRY_REGISTRY_CLIENT_ID, GQ_TELEMETRY_REGISTRY_CLIENT_SECRET are missing: .*GQ Platform ops \(Sigillo project 01M5Z0QYDH1PPN7N3C4A7KZAXJ\) has no /u,
   );
   assert.equal(registry.fetch.requests.length, 0);
   assert.equal(sigillo.secrets("stage").size, 0);
 
-  const given = await fixture.run(["telemetry", "provision", "staging"], {
+  const fallback = await fixture.run(["telemetry", "provision", "staging"], {
     env: {
       GQ_TELEMETRY_REGISTRY_URL: REGISTRY_URL,
       GQ_TELEMETRY_REGISTRY_CLIENT_ID: ACCESS.id,
@@ -538,17 +572,24 @@ test("telemetry names registry settings GQ Platform ops lacks, and stores nothin
     fetch: registry.fetch,
     exec: sigillo,
   });
-  assert.equal(given.code, 0, given.stderr);
+  assert.equal(fallback.code, 0, fallback.stderr);
   assert.ok(registry.sites.get("fixture-site/staging").publicKey);
+  assert.match(
+    fallback.stderr,
+    /using this Site's own GQ_TELEMETRY_REGISTRY_URL, GQ_TELEMETRY_REGISTRY_CLIENT_ID and GQ_TELEMETRY_REGISTRY_CLIENT_SECRET instead of the fleet's in GQ Platform ops/u,
+  );
+  assert.ok(!fallback.stderr.includes(ACCESS.secret), "names only, never values");
 });
 
 test("telemetry reports the registry's refusal by its code, never the service token", async () => {
   const fixture = await site();
   const sigillo = fakeSigillo();
+  sigillo
+    .secrets(PLATFORM.env, PLATFORM.projectId)
+    .set("GQ_TELEMETRY_REGISTRY_CLIENT_SECRET", "wrong-secret");
   const registry = fakeRegistry();
 
   const denied = await fixture.run(["telemetry", "off", "staging"], {
-    env: { GQ_TELEMETRY_REGISTRY_CLIENT_SECRET: "wrong-secret" },
     fetch: registry.fetch,
     exec: sigillo,
   });
@@ -630,7 +671,10 @@ test("telemetry ploi names a receiver URL GQ Platform ops lacks, and changes not
   const result = await run(["telemetry", "ploi", "staging"]);
 
   assert.equal(result.code, 1);
-  assert.match(result.stderr, /GQ_TELEMETRY_RECEIVER_URL couldn't be read from GQ Platform ops/u);
+  assert.match(
+    result.stderr,
+    /GQ_TELEMETRY_RECEIVER_URL is missing: .*GQ Platform ops \(Sigillo project 01M5Z0QYDH1PPN7N3C4A7KZAXJ\) has no GQ_TELEMETRY_RECEIVER_URL/u,
+  );
   assert.equal(registry.ploi.env, PLOI_ENV);
 });
 

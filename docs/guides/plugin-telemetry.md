@@ -141,8 +141,10 @@ Platform `ops` (see
 | `GQ_TELEMETRY_REGISTRY_CLIENT_SECRET` | the Access service token's Client Secret                                             |
 | `GQ_TELEMETRY_RECEIVER_URL`           | the receiver's public HTTPS origin, which `ploi` gives the CMS as `GQ_TELEMETRY_URL` |
 
-`gq` reads them per command with your own Sigillo login. A value already in
-the command's environment wins. A refusal is reported by the registry's error
+`gq` reads them per command with your own Sigillo login. GQ Platform `ops`
+wins over a Site's own copy, which is used only while `ops` can't give the
+name, with a warning on stderr naming it, never its value
+([gq-platform ADR 0013](https://github.com/Quick-Release/gq-platform/blob/main/docs/adr/0013-fleet-registry-credentials-read-at-use-from-gq-platform-ops.md)). A refusal is reported by the registry's error
 code (`access_denied`, `key_already_used`, …), never with the token.
 
 While a Site is offboarded, `provision`, `rotate`, `on` and `ploi` refuse.
