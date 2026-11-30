@@ -52,8 +52,8 @@ the Site's repository. The key ID isn't secret and is printed.
 
 `provision` creates the key pair, stores the private key in the stage's
 Sigillo, then registers the public key. If Sigillo doesn't store it, nothing
-is registered, and the message gives Sigillo's exit code, never its output. It refuses a stage that already has a key.
-Rotate that one instead.
+is registered, and the message gives Sigillo's exit code, never its output.
+It refuses a stage that already has a key. Rotate that one instead.
 
 `rotate` does the same for a stage that has a key. Registering the new key
 revokes the old one at once, for this Site and stage only. Until the new key
@@ -93,10 +93,10 @@ key. After `revoke` it needs no key: it empties the credential lines, and
 still sets the off switch.
 The collector takes the stage from WordPress's environment type. The names
 are defined once, in `src/telemetry/credential.mjs`. The next CMS release
-copies the `.env` into the CMS. It needs the Ploi
-token, so run it through `gq sigillo run staging`. It always reads the named
-stage's credential from Sigillo, never from the command's environment, which
-under `gq sigillo run staging` holds staging's. `--dry-run` shows which lines
+copies the `.env` into the CMS. It needs the Ploi token, so run it through
+`gq sigillo run staging`. It always reads production's credential from
+Sigillo, never from the command's environment, which under
+`gq sigillo run staging` holds staging's. `--dry-run` shows which lines
 would change, never their values. If Ploi refuses the update, the message
 gives its HTTP status, never its answer, which may repeat the `.env`.
 
@@ -156,12 +156,15 @@ Platform `ops` (see
 
 `gq` reads them per command with your own Sigillo login. GQ Platform `ops`
 wins over a Site's own copy, which is used only while `ops` can't give them,
-with a warning on stderr naming them, never their values. The registry's
-address, Client ID and Secret are one unit, always taken whole from one
-source, so the fleet's token is never sent to a Site's address. gq never
-follows a redirect from the registry, so the token can't be forwarded
-([gq-platform ADR 0013](https://github.com/Quick-Release/gq-platform/blob/main/docs/adr/0013-fleet-registry-credentials-read-at-use-from-gq-platform-ops.md)). A refusal is reported by the registry's
-error code (`access_denied`, `key_already_used`, …), never with the token.
+with a warning on stderr naming them, never their values
+([gq-platform ADR 0013](https://github.com/Quick-Release/gq-platform/blob/main/docs/adr/0013-fleet-registry-credentials-read-at-use-from-gq-platform-ops.md)).
+The registry's address, Client ID and Secret are one unit, always taken whole
+from one source, so the fleet's token is never sent to a Site's address. `gq`
+never follows a redirect from the registry, so the token can't be forwarded
+either. A refusal is reported by the registry's error code (`access_denied`,
+`key_already_used`, …), never with the token.
 
-While a Site is offboarded, `provision`, `rotate`, `on` and `ploi` refuse.
-`revoke`, `off` and `status` still work.
+While a Site is offboarded, `provision`, `rotate` and `on` refuse. `revoke`,
+`off` and `status` still work, and so does `ploi` once the stage is off or
+revoked: it then only clears the CMS, setting `GQ_TELEMETRY_DISABLED` and
+emptying the credential, and never delivers a key.

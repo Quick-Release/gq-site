@@ -134,7 +134,7 @@ the Site again refuses: `cloudflare media|deploy-token|ci|releases|custom-hostna
 (not its `status`),
 `github setup`, `ci deploy`, `ploi provision|events|media|release`, a
 `ploi api` operation that writes (unless `--dry-run`), `release push|tag|package`,
-`frontend refresh|secrets` and `telemetry provision|rotate|on|ploi`. `--archive` (irreversible, only once `offboarded`
+`frontend refresh|secrets` and `telemetry provision|rotate|on` (`telemetry ploi` then only clears the CMS). `--archive` (irreversible, only once `offboarded`
 is recorded) archives the Site's content to
 `r2://offboarded-clients/<project>/<UTC date>/`, reads it all back, and only
 then deletes its Ploi site, Workers, D1 stores, buckets, its own backups,

@@ -36,19 +36,28 @@ export function redactSecrets(value, { secret = false } = {}) {
 }
 
 // A provider's free text (an error body, a CLI's stderr) with its secret
-// query parameters masked, and every XML element named as a secret (S3's
+// query parameters and secret-named assignments masked, and every XML element named as a secret (S3's
 // <AWSAccessKeyId>, <SignatureProvided>).
 export function redactText(text) {
-  return redactQueryParameters(text).replace(/<([A-Za-z][\w-]*)>([^<]*)<\/\1>/g, (match, name) =>
-    isSecretName(name, SECRET_ELEMENT_WORDS) ? `<${name}>${REDACTED}</${name}>` : match,
+  return redactDotenvValues(redactQueryParameters(text)).replace(
+    /<([A-Za-z][\w-]*)>([^<]*)<\/\1>/g,
+    (match, name) =>
+      isSecretName(name, SECRET_ELEMENT_WORDS) ? `<${name}>${REDACTED}</${name}>` : match,
   );
 }
 
-// `NAME=value` lines (dotenv: an uppercase name, optionally `export`ed) whose
-// name is a secret's: the value is masked, the line kept.
+// `NAME=value` assignments (a .env's lines, or one quoted in an error) whose
+// name is a secret's: the value is masked, the name kept. Spaces around `=`,
+// any case, `export`, and a quoted value spanning several lines (a PEM key)
+// are all matched; an unquoted value ends at whitespace.
+const ASSIGNMENT =
+  /(^|[\s;:(,])((?:export\s+)?)([A-Za-z_][A-Za-z0-9_]*)(\s*=\s*)("(?:[^"\\]|\\.)*"|'[^']*'|[^\s'",;)]*)/gu;
+
 function redactDotenvValues(text) {
-  return text.replace(/^(\s*(?:export\s+)?)([A-Z][A-Z0-9_]*)=(.*)$/gmu, (match, prefix, name) =>
-    isSecretName(name, SECRET_VARIABLE_WORDS) ? `${prefix}${name}=${REDACTED}` : match,
+  return text.replace(ASSIGNMENT, (match, before, exported, name, equals) =>
+    isSecretName(name, SECRET_VARIABLE_WORDS)
+      ? `${before}${exported}${name}${equals}${REDACTED}`
+      : match,
   );
 }
 

@@ -298,3 +298,51 @@ test("ploi api redacts secret values in a .env it prints, keeping every other li
     ].join("\n"),
   );
 });
+
+test("ploi api masks secret .env values however they're written, and in a refused request's errors", async () => {
+  const fixture = await createFixtureSite();
+  const sentinels = ["spaced-sentinel", "lower-sentinel", "multi-line-sentinel", "error-sentinel"];
+  const fetch = recordingFetch(() => ({
+    content: [
+      "WP_HOME='https://admin.example.test'",
+      "SECRET_TOKEN = spaced-sentinel",
+      "db_password=lower-sentinel",
+      'SIGNING_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----',
+      "multi-line-sentinel",
+      '-----END PRIVATE KEY-----"',
+      "GQ_TELEMETRY_SITE_ID='fixture'",
+    ].join("\n"),
+  }));
+  const read = await fixture.run(["ploi", "api", "environment.get-env-from-site"], {
+    env: PLOI_TOKEN,
+    fetch,
+  });
+  assert.equal(read.code, 0, read.stderr);
+  for (const sentinel of sentinels) assert.ok(!read.stdout.includes(sentinel), sentinel);
+  assert.match(read.stdout, /WP_HOME='https:\/\/admin\.example\.test'/u);
+  assert.match(read.stdout, /GQ_TELEMETRY_SITE_ID='fixture'/u);
+
+  const refused = recordingFetch(() =>
+    json(
+      {
+        message: "The given data was invalid.",
+        errors: { content: ["Not saved: GQ_TELEMETRY_PRIVATE_KEY='error-sentinel' is too long."] },
+      },
+      422,
+    ),
+  );
+  const write = await fixture.run(
+    [
+      "ploi",
+      "api",
+      "environment.update-env-from-site",
+      "--data",
+      '{"content":"GQ_TELEMETRY_PRIVATE_KEY=\'error-sentinel\'"}',
+      "--yes",
+    ],
+    { env: PLOI_TOKEN, fetch: refused },
+  );
+  assert.equal(write.code, 1);
+  assert.ok(!write.stderr.includes("error-sentinel") && !write.stdout.includes("error-sentinel"));
+  assert.match(write.stderr, /GQ_TELEMETRY_PRIVATE_KEY=\[redacted\]/u);
+});

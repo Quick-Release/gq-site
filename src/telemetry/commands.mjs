@@ -5,7 +5,8 @@
 //   Sigillo environment for the stage (over stdin, never argv, disk or
 //   output), then the public key to gq-telemetry's Site registry.
 // - revoke, off, on: the stage's key or status in the registry.
-// - status: the registry's record against the key ID Sigillo keeps.
+// - status: the registry's record against the key ID derived from the
+//   private key Sigillo keeps.
 // - ploi: production's credential and collector settings into the Ploi
 //   site's .env (the Site's one CMS, its production CMS).
 //
@@ -260,8 +261,18 @@ async function runPloi({ context, parsed, env, exec, fetch, io, interactive, sta
   const receiver = await readFleetSettings({ context, env, exec, io }, [RECEIVER_URL]);
   const receiverOrigin = httpsOrigin(RECEIVER_URL, receiver[RECEIVER_URL]);
 
+  const switchedOff = record.status === "off";
+  // An offboarded Site's CMS may only be cleared: switched off, credential
+  // emptied. It never gets a key again (ADR 0011).
+  const offboarded = Boolean(ops.offboarded);
+  if (offboarded && record.key_id && !switchedOff) {
+    throw new Error(
+      `${siteId} is offboarded (gq.ops.json offboarded): gq telemetry ploi would give its CMS a working key. Run gq telemetry off ${stage} or revoke ${stage} first; ploi then only clears the CMS.`,
+    );
+  }
+
   let credential = null;
-  if (record.key_id) {
+  if (record.key_id && !offboarded) {
     const secrets = await sigilloSecrets({ context, env, exec }, stage);
     const privateKey = await readPrivateKey(secrets);
     if (!privateKey) {
@@ -277,7 +288,6 @@ async function runPloi({ context, parsed, env, exec, fetch, io, interactive, sta
     }
     credential = { [TELEMETRY_PRIVATE_KEY]: privateKey, [TELEMETRY_KEY_ID]: keyId };
   }
-  const switchedOff = record.status === "off";
 
   const ui = createReporter(io, interactive);
   ui.intro(`Ploi .env · Plugin telemetry ${siteId} ${stage}`);

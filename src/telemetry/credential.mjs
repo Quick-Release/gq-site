@@ -21,6 +21,9 @@ export const TELEMETRY_SITE_ID = "GQ_TELEMETRY_SITE_ID";
 export const TELEMETRY_URL = "GQ_TELEMETRY_URL";
 export const TELEMETRY_DISABLED = "GQ_TELEMETRY_DISABLED";
 
+// An Ed25519 PKCS#8 private key is this prefix and the 32-byte seed.
+const PKCS8_ED25519_PREFIX = Buffer.from("302e020100300506032b657004220420", "hex");
+
 // The stages that get a credential. Local and dev never do, so they can never
 // send.
 export const TELEMETRY_STAGES = Object.freeze(["staging", "production"]);
@@ -68,9 +71,6 @@ export function keyIdOfPrivateKey(privateKey) {
     Buffer.from(createPublicKey(key).export({ format: "jwk" }).x, "base64url"),
   );
 }
-
-// An Ed25519 PKCS#8 private key is this prefix and the 32-byte seed.
-const PKCS8_ED25519_PREFIX = Buffer.from("302e020100300506032b657004220420", "hex");
 
 function keyIdOfPublicKey(rawPublic) {
   return createHash("sha256").update(rawPublic).digest("hex");

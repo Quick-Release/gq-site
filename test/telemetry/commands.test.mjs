@@ -644,13 +644,14 @@ test("telemetry reports the registry's refusal by its code, never the service to
   assert.ok(!denied.stderr.includes("wrong-secret"));
 });
 
-test("an offboarded Site refuses to issue, deliver or switch on a credential, and still revokes, switches off and checks", async () => {
+test("an offboarded Site refuses to issue, deliver or switch on a credential, and still revokes, switches off, checks and clears its CMS", async () => {
   const fixture = await site({
     ops: { ...OPS, offboarded: { phase: "cut", at: "2026-11-01T00:00:00.000Z" } },
   });
   const sigillo = fakeSigillo();
-  const registry = fakeRegistry();
-  registry.sites.set("fixture-site/staging", { status: "active", publicKey: "c3RhZ2luZw==" });
+  const delivered = `${PLOI_ENV}GQ_TELEMETRY_PRIVATE_KEY='old-seed'\nGQ_TELEMETRY_KEY_ID='old-id'\n`;
+  const registry = fakeRegistry({ ploiEnv: delivered });
+  registry.sites.set("fixture-site/production", { status: "active", publicKey: "c3RhZ2luZw==" });
   const run = (argv) =>
     fixture.run(argv, {
       env: { PLOI_API_TOKEN: "ploi-secret" },
@@ -659,15 +660,23 @@ test("an offboarded Site refuses to issue, deliver or switch on a credential, an
     });
 
   for (const action of ["provision", "rotate", "on", "ploi"]) {
-    const result = await run(["telemetry", action, "staging"]);
-    assert.equal(result.code, 1);
+    const result = await run(["telemetry", action, "production"]);
+    assert.equal(result.code, 1, action);
     assert.match(result.stderr, /is offboarded/u);
   }
-  assert.equal((await run(["telemetry", "off", "staging"])).code, 0);
-  assert.equal((await run(["telemetry", "revoke", "staging"])).code, 0);
-  assert.equal(registry.sites.get("fixture-site/staging").publicKey, null);
-  const status = await run(["telemetry", "status", "staging"]);
-  assert.match(status.stdout, /fixture-site staging has no key/u);
+  assert.equal(registry.ploi.env, delivered, "an active key is never delivered");
+
+  assert.equal((await run(["telemetry", "off", "production"])).code, 0);
+  const cleared = await run(["telemetry", "ploi", "production"]);
+  assert.equal(cleared.code, 0, cleared.stderr);
+  assert.match(registry.ploi.env, /^GQ_TELEMETRY_DISABLED='1'$/mu);
+  assert.match(registry.ploi.env, /^GQ_TELEMETRY_PRIVATE_KEY=''$/mu);
+  assert.match(registry.ploi.env, /^GQ_TELEMETRY_KEY_ID=''$/mu);
+
+  assert.equal((await run(["telemetry", "revoke", "production"])).code, 0);
+  assert.equal(registry.sites.get("fixture-site/production").publicKey, null);
+  const status = await run(["telemetry", "status", "production"]);
+  assert.match(status.stdout, /fixture-site production has no key/u);
 });
 
 test("telemetry ploi mirrors the stage's off switch to the CMS, and clears it when the stage is on again", async () => {
