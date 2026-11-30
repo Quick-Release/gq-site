@@ -9,10 +9,15 @@ export function createPloiClient(options) {
   const token = required(options.token, "PLOI_API_TOKEN");
   const fetchImplementation = options.fetchImplementation;
 
+  // Never follows a redirect: it could lead a page, or anything else, to a
+  // site's .env, past the checks on the URL gq asked for. A redirect fails
+  // the request, and nothing from it is shown.
   async function request(path, options = {}) {
     const body = options.body === undefined ? undefined : JSON.stringify(options.body);
-    return requestJson(withQuery(toApiUrl(path), options.query), {
+    let failed = false;
+    const answer = requestJson(withQuery(toApiUrl(path), options.query), {
       fetchImplementation,
+      redirect: "error",
       method: options.method,
       body,
       acceptedStatuses: options.acceptedStatuses,
@@ -28,7 +33,18 @@ export function createPloiClient(options) {
         if (isEnvPath(path)) return envFailure(options.method || "GET", response.status);
         return ploiErrorDetail(payload) || `Ploi request failed with HTTP ${response.status}.`;
       },
+    }).catch((error) => {
+      // fetch's own failure (a redirect, the network) carries no Ploi text.
+      if (!(error instanceof TypeError)) throw error;
+      failed = true;
     });
+    const result = await answer;
+    if (failed) {
+      throw new Error(
+        "Ploi request failed before an answer: a network error, or a redirect, which gq never follows.",
+      );
+    }
+    return result;
   }
 
   async function list(path, options = {}) {

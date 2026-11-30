@@ -1053,6 +1053,7 @@ test("telemetry ploi refuses to edit a .env with any line outside the strict for
     "SPACED=has space",
     "lower_case=x",
     "Permission denied",
+    "OTHER='ends in =\"'",
   ]) {
     const ploiEnv = `DB_NAME='fixture'\n${line}\n`;
     const registry = fakeRegistry({ ploiEnv });

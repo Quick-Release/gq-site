@@ -668,3 +668,28 @@ test("ploi api --all never follows a page link into a site's .env", async () => 
     assert.ok(!result.stdout.includes(seed) && !result.stderr.includes(seed));
   }
 });
+
+test("ploi api never follows a redirect, so a page can't be redirected to a site's .env", async () => {
+  const fixture = await createFixtureSite();
+  const seed = "redirected-seed-0123456789";
+  const followed = [];
+  // fetch as Node runs it: it follows a redirect unless told not to.
+  const fetch = async (url, init = {}) => {
+    if (new URL(url).searchParams.get("page") !== "2") {
+      return json({ data: [{ id: 1 }], links: { next: "https://ploi.io/api/servers?page=2" } });
+    }
+    if (init.redirect === "error") throw new TypeError("fetch failed: unexpected redirect");
+    followed.push(url);
+    return json({ message: `bad ${seed}` }, 422);
+  };
+
+  const result = await fixture.run(["ploi", "api", "servers.list-servers", "--all"], {
+    env: PLOI_TOKEN,
+    fetch,
+  });
+
+  assert.equal(result.code, 1);
+  assert.deepEqual(followed, [], "the redirect isn't followed");
+  assert.match(result.stderr, /a redirect, which gq never follows/u);
+  assert.ok(!result.stderr.includes(seed) && !result.stdout.includes(seed));
+});

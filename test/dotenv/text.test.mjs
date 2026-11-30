@@ -1,6 +1,10 @@
 // The .env reader and editor (src/dotenv-text.mjs): writes only in the strict
 // form, reads as the CMS's phpdotenv does.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { applyEnv, isParseableDotenv, parseDotenv } from "../../src/dotenv-text.mjs";
 
@@ -26,3 +30,68 @@ test("the editor refuses a value it can't write as one quoted line", () => {
   assert.throws(() => applyEnv("A=1\n", { B: "it's" }), /can't write B/u);
   assert.throws(() => applyEnv("A=1\n", { B: "two\nlines" }), /can't write B/u);
 });
+
+test("the editor refuses any line phpdotenv could read as a different span", () => {
+  for (const line of [
+    "OTHER='ends in =\"'",
+    "OTHER='single\nover two lines'",
+    'OTHER="escaped \\" quote"',
+    'OTHER="$DB_USER"',
+    'OTHER="${lower}"',
+    'OTHER=plain # a "quoted" comment',
+    "OTHER=it's",
+  ]) {
+    assert.throws(
+      () =>
+        applyEnv(`DB_NAME='fixture'\n${line}\nGQ_TELEMETRY_KEY_ID='x'\n`, {
+          GQ_TELEMETRY_DISABLED: "1",
+        }),
+      /fix the \.env by hand/u,
+      line,
+    );
+  }
+});
+
+// Runs only with GQ_PHPDOTENV_AUTOLOAD (a vendor/autoload.php with
+// vlucas/phpdotenv 5) and php on PATH: the CMS's own loader reads what the
+// editor wrote, and must see exactly the values gq verified.
+const autoload = process.env.GQ_PHPDOTENV_AUTOLOAD;
+test(
+  "what the editor writes, the CMS's phpdotenv loads with the same values",
+  {
+    skip: autoload
+      ? false
+      : "set GQ_PHPDOTENV_AUTOLOAD to a vendor/autoload.php with vlucas/phpdotenv",
+  },
+  () => {
+    const sources = [
+      "DB_NAME='fixture'\nGQ_TELEMETRY_PRIVATE_KEY='old'\n",
+      'DB_NAME="fixture"\nPEM="-----BEGIN-----\nabc==\n-----END-----"\n# a comment\nGQ_TELEMETRY_DISABLED=0 # off\n\n',
+      "export DB_NAME=fixture\r\nGQ_TELEMETRY_KEY_ID='a'\r\nGQ_TELEMETRY_KEY_ID='b'\r\n",
+      "WP_HOME='https://admin.example.test'\nWP_SITEURL=\"${WP_HOME}/wp\"\nDB_NAME=x\n",
+    ];
+    for (const source of sources) {
+      const values = {
+        GQ_TELEMETRY_PRIVATE_KEY: "c2VlZC0wMTIzNDU2Nzg5YWJjZGVmMDEyMzQ1Njc4OWFi=",
+        GQ_TELEMETRY_KEY_ID: "",
+        GQ_TELEMETRY_DISABLED: "1",
+      };
+      const { output } = applyEnv(source, values);
+      const directory = mkdtempSync(join(tmpdir(), "gq-phpdotenv-"));
+      writeFileSync(join(directory, ".env"), output);
+      const loaded = JSON.parse(
+        execFileSync("php", [
+          "-r",
+          "require $argv[1]; echo json_encode(Dotenv\\Dotenv::createArrayBacked($argv[2])->load());",
+          autoload,
+          directory,
+        ]).toString(),
+      );
+      for (const [key, value] of Object.entries(values))
+        assert.equal(loaded[key], value, `${key} in ${JSON.stringify(output)}`);
+      for (const [key, value] of Object.entries(parseDotenv(output))) {
+        assert.equal(loaded[key], value, `gq and phpdotenv agree on ${key}`);
+      }
+    }
+  },
+);

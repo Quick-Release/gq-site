@@ -1,6 +1,7 @@
 export async function requestJson(url, options = {}) {
   const response = await options.fetchImplementation(url, {
     method: options.method || "GET",
+    redirect: options.redirect,
     signal: options.signal || AbortSignal.timeout(options.timeoutMs || 30_000),
     headers: options.headers,
     body: options.body,
