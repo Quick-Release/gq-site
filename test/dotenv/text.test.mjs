@@ -38,8 +38,10 @@ test("the editor refuses any line phpdotenv could read as a different span", () 
     'OTHER="escaped \\" quote"',
     'OTHER="$DB_USER"',
     'OTHER="${lower}"',
-    'OTHER=plain # a "quoted" comment',
     "OTHER=it's",
+    'PEM="first\nsecond\n" # closed, then a comment',
+    'PEM="first\nsecond\n" ',
+    'GQ_TELEMETRY_DISABLED="${MISSING}1"',
   ]) {
     assert.throws(
       () =>
@@ -69,6 +71,7 @@ test(
       'DB_NAME="fixture"\nPEM="-----BEGIN-----\nabc==\n-----END-----"\n# a comment\nGQ_TELEMETRY_DISABLED=0 # off\n\n',
       "export DB_NAME=fixture\r\nGQ_TELEMETRY_KEY_ID='a'\r\nGQ_TELEMETRY_KEY_ID='b'\r\n",
       "WP_HOME='https://admin.example.test'\nWP_SITEURL=\"${WP_HOME}/wp\"\nDB_NAME=x\n",
+      'DB_NAME=fixture # the site\'s database\nA=\'v\' # it\'s\nB="w" # say "hi"\nPEM="a\nb"\n',
     ];
     for (const source of sources) {
       const values = {
@@ -92,6 +95,68 @@ test(
       for (const [key, value] of Object.entries(parseDotenv(output))) {
         assert.equal(loaded[key], value, `gq and phpdotenv agree on ${key}`);
       }
+    }
+  },
+);
+
+test("a comment after a value may hold quotes, as phpdotenv allows", () => {
+  const source = "DB_NAME=fixture # the site's database\nA='v' # it's\nB=\"w\" # say \"hi\"\n";
+  assert.equal(isParseableDotenv(source), true);
+  assert.deepEqual(parseDotenv(source), { DB_NAME: "fixture", A: "v", B: "w" });
+});
+
+// The forms the editor refuses, each with what phpdotenv makes of it: a span
+// that swallows the line appended after it, or an unknown `${NAME}` kept
+// literal.
+const APPENDED = "GQ_TELEMETRY_KEY_ID='appended'\n";
+const REFUSED = [
+  ["OTHER='ends in =\"'\n", (loaded) => loaded?.GQ_TELEMETRY_KEY_ID !== "appended"],
+  // phpdotenv 5.7.0 reads on past these two closes; 5.8 closes them. Sites pin
+  // ^5.0 and may still lock 5.7, so they're refused whichever loader reads them.
+  ['PEM="first\nsecond\n" # closed, then a comment\n', () => true],
+  ['PEM="first\nsecond\n" \n', () => true],
+  [
+    'GQ_TELEMETRY_DISABLED="${MISSING}1"\n',
+    (loaded) => loaded?.GQ_TELEMETRY_DISABLED === "${MISSING}1",
+  ],
+];
+
+function phpdotenvLoad(text) {
+  const directory = mkdtempSync(join(tmpdir(), "gq-phpdotenv-"));
+  writeFileSync(join(directory, ".env"), text);
+  try {
+    return JSON.parse(
+      execFileSync(
+        "php",
+        [
+          "-r",
+          "require $argv[1]; echo json_encode(Dotenv\\Dotenv::createArrayBacked($argv[2])->load());",
+          autoload,
+          directory,
+        ],
+        { stdio: ["ignore", "pipe", "ignore"] },
+      ).toString(),
+    );
+  } catch {
+    return null;
+  }
+}
+
+test(
+  "each form the editor refuses is one phpdotenv really reads differently",
+  {
+    skip: autoload
+      ? false
+      : "set GQ_PHPDOTENV_AUTOLOAD to a vendor/autoload.php with vlucas/phpdotenv",
+  },
+  () => {
+    for (const [source, readsDifferently] of REFUSED) {
+      assert.throws(
+        () => applyEnv(source, { GQ_TELEMETRY_DISABLED: "1" }),
+        /fix the \.env by hand/u,
+        source,
+      );
+      assert.ok(readsDifferently(phpdotenvLoad(`${source}${APPENDED}`)), JSON.stringify(source));
     }
   },
 );

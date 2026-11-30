@@ -19,9 +19,10 @@ export const NOT_EDITABLE_ENV =
   "gq won't edit this .env (it edits only NAME=value lines, `#` comments and blank lines), so it didn't change it: fix the .env by hand, then re-run.";
 
 const ASSIGNMENT = /^(?:export[ \t]+)?([A-Z][A-Z0-9_]*)=/u;
-// What may follow a value: spaces, then perhaps a `# comment` with no quote
-// in it.
-const TRAILER = /^(?:[ \t]+#[^"']*)?[ \t]*$/u;
+// What may follow a value on its line: spaces, then perhaps a `# comment`.
+// phpdotenv reads a quote in it as part of the comment (a `#` before any `="`
+// never starts a value over several lines).
+const TRAILER = /^(?:[ \t]+#.*)?[ \t]*$/u;
 // A line outside the strict form that the CMS may still load.
 const LENIENT_ASSIGNMENT = /^[ \t]*(?:export[ \t]+)?([A-Za-z0-9_.]+)[ \t]*=[ \t]*(.*)$/u;
 
@@ -68,8 +69,26 @@ export function readDotenv(source) {
       lineStart = nextLine(source, lineEnd);
       continue;
     }
+    // A `${NAME}` resolves only from a name assigned above it; phpdotenv keeps
+    // an unknown one literal (or takes the server's), so it's refused.
+    const unknown =
+      assignment.interpolated &&
+      [...assignment.value.matchAll(/\$\{([A-Z][A-Z0-9_]*)\}/gu)].some(
+        ([, name]) => !Object.hasOwn(loaded, name),
+      );
+    if (unknown) {
+      strict = false;
+      assignments.push({
+        name: match[1],
+        value: assignment.value,
+        start: lineStart,
+        end: assignment.end,
+      });
+      lineStart = nextLine(source, assignment.end);
+      continue;
+    }
     const value = assignment.interpolated
-      ? assignment.value.replace(/\$\{([A-Z][A-Z0-9_]*)\}/gu, (_, name) => loaded[name] ?? "")
+      ? assignment.value.replace(/\$\{([A-Z][A-Z0-9_]*)\}/gu, (_, name) => loaded[name])
       : assignment.value;
     loaded[match[1]] = value;
     assignments.push({ name: match[1], value, start: lineStart, end: assignment.end });
@@ -84,10 +103,11 @@ export function readDotenv(source) {
 // phpdotenv (5.7, Lines::process) starts a value over several lines at any
 // `="` not after a `#`, and ends it at the next unescaped `"`. So that gq and
 // the CMS always read the same spans, a `"` may only open and close a
-// double-quoted value, which may span lines and holds no `\`, and no `$` but
-// in `${NAME}` (resolved, as the CMS does, from the names assigned above it:
-// WP_SITEURL="${WP_HOME}/wp"); a single-quoted value closes on its own line
-// and holds no `"`. Anything else is refused (default-deny).
+// double-quoted value, which may span lines (closing at the very end of a
+// line) and holds no `\`, and no `$` but in `${NAME}` for a name assigned
+// above it (resolved, as the CMS does: WP_SITEURL="${WP_HOME}/wp"); a
+// single-quoted value closes on its own line and holds no `"`. Anything else
+// is refused (default-deny).
 function readValue(source, from, lineEnd) {
   const quote = source[from];
   if (quote === "'" || quote === '"') {
@@ -99,7 +119,12 @@ function readValue(source, from, lineEnd) {
       return null;
     }
     const end = endOfLine(source, close);
-    if (!TRAILER.test(source.slice(close + 1, end))) return null;
+    // A value over several lines must close at the very end of its line:
+    // phpdotenv doesn't see a `"` that starts a line followed by anything as
+    // the close, and would read on.
+    if (close > lineEnd ? end !== close + 1 : !TRAILER.test(source.slice(close + 1, end))) {
+      return null;
+    }
     return { value: raw, end, interpolated: quote === '"' };
   }
   const match = /^([^\s#'"]*)/u.exec(source.slice(from, lineEnd));

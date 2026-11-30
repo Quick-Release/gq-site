@@ -468,7 +468,7 @@ test("a .env is ready by its parsed DB_NAME, however it is quoted", () => {
     "DB_NAME='larkspur_staging'",
     'DB_NAME="larkspur_staging"',
     "DB_NAME=larkspur_staging",
-    "export DB_NAME=larkspur_staging # the main one",
+    "export DB_NAME=larkspur_staging # the site's",
     "DB_NAME='old'\nDB_NAME='larkspur_staging'",
   ]) {
     assert.ok(isEnvReady(`${line}\nAUTH_KEY='salt'\n`, "larkspur_staging"), line);
