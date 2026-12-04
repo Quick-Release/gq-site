@@ -201,6 +201,14 @@ After [generating or adopting a site](sites.md) and
   read at use; a value already in the command's environment wins. The next
   CMS release copies the `.env` into the CMS.
 
+Every Site's CMS also runs the fleet's security plugins, Two Factor and its
+WebAuthn provider: `gq sync` pins them in `apps/cms/composer.json` and the
+deploy activates them after `wordpress.plugins`. A deploy whose
+`composer.lock` lacks them fails before the database update and names the
+`pnpm cms:composer:update` to run. `gq site check` reads the Ploi site's
+`.env` for the WordPress keys and salts (`wp-salts`: each set, not
+`replace-me`, 32+ characters; values never shown).
+
 The site's deploy script is the other half of the contract: it reads
 `$ARCHIVE_URL` and `$COMPOSER_AUTH`, deploys the paths in
 `ploiReleaseShippedPaths` (exported for a site test), and prints the status

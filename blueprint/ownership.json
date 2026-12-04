@@ -280,6 +280,10 @@
       "variants": ["content"]
     },
     {
+      "path": "apps/cms/composer.json",
+      "template": "templates/fragments/cms-security-composer.keys.json"
+    },
+    {
       "path": "apps/frontend/package.json",
       "template": "templates/fragments/frontend-package.keys.json",
       "contentRuntime": "package",

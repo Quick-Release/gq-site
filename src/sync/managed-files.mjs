@@ -31,6 +31,7 @@ import packageJson from "../../package.json" with { type: "json" };
 import { deployStatusMarker } from "../ploi/provision.mjs";
 import { frontendFramework } from "../manifest/schema.mjs";
 import { VERSION } from "../version.mjs";
+import { SECURITY_PACKAGES, SECURITY_PLUGINS } from "./security-plugins.mjs";
 import { editYamlKeys, keyPath, keySegments, parseYamlMapping, readYamlKey } from "./yaml-keys.mjs";
 
 export const LOCK_FILENAME = "gq.lock.json";
@@ -63,7 +64,9 @@ async function renderTemplate(template, manifest) {
 // lists some, so the deploy script stays valid shell), `wordpress.locale`
 // (empty without one, so the deploy leaves the language alone),
 // `wordpress.languages` as space-separated locale:slug pairs (empty for a
-// monolingual Site, so the deploy leaves Polylang alone), the blueprint's
+// monolingual Site, so the deploy leaves Polylang alone), the fleet's
+// security plugins (`securityPlugins`, slugs, and `securityPackages`, their
+// Composer names, each space-separated), the blueprint's
 // own pins in the root package.json, `packageManager`
 // and `nodeEngine` (engines.node), so a copy of one can't drift, and the
 // versions a new site installs: `gqVersion` (this @getquick/site) and
@@ -87,6 +90,8 @@ function templateValues(manifest) {
     deployStatusMarker: deployStatusMarker(project),
     "wordpress.plugins": (manifest.wordpress?.plugins ?? []).join(" "),
     "wordpress.locale": manifest.wordpress?.locale ?? "",
+    securityPlugins: SECURITY_PLUGINS.join(" "),
+    securityPackages: SECURITY_PACKAGES.join(" "),
     "wordpress.languages": (manifest.wordpress?.languages ?? [])
       .map(({ locale, slug }) => `${locale}:${slug}`)
       .join(" "),
@@ -150,7 +155,7 @@ export async function planManagedFiles(root, manifest, { recreate = [] } = {}) {
       .map((plan) => [plan.path, plan]),
   );
   const keyed = await Promise.all(
-    ownership.managedKeys.filter(applies).map((entry) =>
+    keyEntries(ownership.managedKeys.filter(applies)).map((entry) =>
       planKeys(root, lock, manifest, entry, writing.get(entry.path), {
         addInitial: recreate.includes(entry.path),
       }),
@@ -343,12 +348,14 @@ async function planKeys(
   root,
   lock,
   manifest,
-  { path, template, initial, earlier },
+  { path, templates, initial, earlier },
   creating,
   { addInitial = false } = {},
 ) {
-  if (isYamlPath(path)) return planYamlKeys(root, lock, { path, template, earlier }, creating);
-  const managed = leafKeys(JSON.parse(await readTemplate(template)));
+  if (isYamlPath(path)) {
+    return planYamlKeys(root, lock, { path, template: templates[0], earlier }, creating);
+  }
+  const managed = await jsonTemplateLeaves(path, templates);
   const earlierValues = await readEarlierValues(earlier);
   const record = {
     keys: { [path]: Object.fromEntries(managed.map(({ key, value }) => [key, hashValue(value)])) },
@@ -463,15 +470,53 @@ async function planKeys(
   };
 }
 
+// The managed-keys entries that apply to a Site, one per path: the keys of
+// every entry for one JSON file (a CMS composer.json's content-pair pin and
+// the fleet's security plugin pins) are set together, from `templates`. Only
+// one entry per path may have an `initial` or `earlier` file, and a YAML
+// file has one entry.
+export function keyEntries(entries) {
+  const byPath = new Map();
+  for (const { template, ...entry } of entries) {
+    const merged = byPath.get(entry.path);
+    if (merged === undefined) {
+      byPath.set(entry.path, { ...entry, templates: [template] });
+      continue;
+    }
+    if (isYamlPath(entry.path) || (entry.initial ?? entry.earlier) !== undefined) {
+      throw new Error(`The blueprint manages keys of ${entry.path} from more than one entry.`);
+    }
+    merged.templates.push(template);
+  }
+  return [...byPath.values()];
+}
+
+// Every leaf of `templates`, JSON objects whose keys gq sets in `path`. A key
+// two of them set is refused: one template owns each.
+async function jsonTemplateLeaves(path, templates) {
+  const leaves = [];
+  const seen = new Set();
+  for (const template of templates) {
+    for (const leaf of leafKeys(JSON.parse(await readTemplate(template)))) {
+      if (seen.has(leaf.key)) {
+        throw new Error(`The blueprint sets ${leaf.key} of ${path} from more than one template.`);
+      }
+      seen.add(leaf.key);
+      leaves.push(leaf);
+    }
+  }
+  return leaves;
+}
+
 // The keys of the `initial` templates the Site's files lack, for each file
 // gq manages keys of that has one (the root package.json): `[{ path, keys }]`,
 // leaving out a file without any. A missing file has none: gq sync creates
 // it with all of them. `gq sync --recreate <path>` adds them.
 export async function missingInitialKeys(root, manifest) {
   const missing = [];
-  for (const entry of ownership.managedKeys) {
-    const { path, template, initial } = entry;
-    if (initial === undefined || !appliesTo(entry, manifest)) continue;
+  for (const entry of keyEntries(ownership.managedKeys.filter((key) => appliesTo(key, manifest)))) {
+    const { path, templates, initial } = entry;
+    if (initial === undefined) continue;
     let parsed;
     try {
       parsed = JSON.parse(await readFile(join(root, path), "utf8"));
@@ -479,7 +524,7 @@ export async function missingInitialKeys(root, manifest) {
       continue;
     }
     if (!isPlainObject(parsed)) continue;
-    const managed = leafKeys(JSON.parse(await readTemplate(template)));
+    const managed = await jsonTemplateLeaves(path, templates);
     const leaves = leafKeys(JSON.parse(await renderTemplate(initial, manifest)));
     const keys = missingInitialLeaves(parsed, leaves, managed).map(({ key }) => key);
     if (keys.length > 0) missing.push({ path, keys });

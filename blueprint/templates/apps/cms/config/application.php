@@ -188,6 +188,12 @@ if (env('PUBLICATION_EVENT_SECRET')) {
 // Frontend's content runtime accepts (apps/frontend/src/lib/content.ts).
 Config::define('GQ_CONTENT_SITE_ID', '{{project}}');
 
+// Sign-in and the admin only over HTTPS, outside development (DDEV's local
+// HTTPS isn't assumed). Ploi's sites and Cloudflare serve HTTPS.
+if (WP_ENV !== 'development') {
+    Config::define('FORCE_SSL_ADMIN', true);
+}
+
 // Disable the plugin and theme file editor in the admin
 Config::define('DISALLOW_FILE_EDIT', true);
 
