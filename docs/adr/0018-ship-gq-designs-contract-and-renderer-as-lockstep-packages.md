@@ -8,13 +8,13 @@
 [#32](https://github.com/Quick-Release/gq-site/issues/32) asked for the
 shared block renderer's package API and home. The evidence is
 [#20's comparison](https://github.com/Quick-Release/gq-site/blob/research/block-renderer-comparison/docs/research/block-renderer-comparison.md):
-the content Frontend (the `gq new` skeleton, copied from Lombardi) fetches
+the content Frontend (the `gq new` skeleton, copied from a former client Site) fetches
 WPGraphQL and injects WordPress's rendered HTML, while Ekis renders GQ
 Design's contract nodes, read over REST (`getquick-design/v1`), through a
 framework-neutral core (`@getquick/design-renderer-core`) and a React
 registry. The two share block names and the plugin, not code.
 
-Since that research, Lombardi has been archived, so no client Site depends on
+Since that research, that former client Site has been archived, so no client Site depends on
 the HTML renderer except through the skeleton (Cooldown Gaming). gq-platform's
 [ADR 0001](https://github.com/Quick-Release/gq-platform/blob/main/docs/adr/0001-ownership-of-work-across-getquick-repositories.md)
 places the block renderer in gq-design's Runtime layer and says contracts
