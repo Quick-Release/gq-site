@@ -43,4 +43,8 @@ export type Bindings = CiBindings & {
   // (GQ Platform ops, gq-platform ADR 0017; pnpm ci:deploy sets it).
   SECURITY_WORKFLOW: Workflow<CiParams<CloudflareArtifacts>>;
   GQ_SECURITY_DISCORD_WEBHOOK_URL?: string;
+  // The read-only token its edge checks read the CMS's DNS records and the
+  // zone's rate-limiting rules with (gq cloudflare cms-edge stores it in
+  // Sigillo staging; pnpm ci:deploy binds it when there).
+  CLOUDFLARE_EDGE_CHECK_API_TOKEN?: string;
 };

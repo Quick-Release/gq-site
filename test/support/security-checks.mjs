@@ -1,8 +1,10 @@
-// Stand-ins for what gq site check's integrity and vulnerability checks reach
-// (src/site/integrity.mjs, src/site/advisories.mjs): Ploi's one-off script
-// API, answering the integrity script with a report, and Composer, answering
-// `composer audit`. A healthy CMS unless a test says otherwise.
+// Stand-ins for what gq site check's integrity, grants and vulnerability
+// checks reach (src/site/integrity.mjs, src/site/security.mjs,
+// src/site/advisories.mjs): Ploi's one-off script API, answering the
+// integrity script with a report and the database user's grants, and
+// Composer, answering `composer audit`. A healthy CMS unless a test says otherwise.
 import { integrityMarker } from "../../src/site/integrity.mjs";
+import { GRANTS_MARKER } from "../../src/site/security.mjs";
 
 // The report the integrity script prints for a CMS that is what its
 // composer.lock says, with nothing added.
@@ -51,13 +53,23 @@ export function ploiScripts(state, { project, serverId = "12" }) {
     }
     if (method === "GET" && pathname === `/api/servers/${serverId}/scripts/run/77`) {
       const output =
-        state.integrity === null
+        (state.integrity === null
           ? "php: command not found\n"
-          : `${integrityMarker(project)}=${JSON.stringify(state.integrity)}\n`;
+          : `${integrityMarker(project)}=${JSON.stringify(state.integrity)}\n`) +
+        grantsOutput(state);
       return { data: { status: "finished", exit_code: 0, output } };
     }
     return undefined;
   };
+}
+
+// The grants part's answer: `state.grants` (stripped lines, as the server's
+// sed leaves them) between its markers, or its failure when `grantsExit` isn't
+// 0; nothing when the world has no grants.
+function grantsOutput(state) {
+  if (!state.grants) return "";
+  if (state.grantsExit) return `${GRANTS_MARKER}=failed\n`;
+  return `${GRANTS_MARKER}=begin\n${state.grants.join("\n")}\n${GRANTS_MARKER}=end\n`;
 }
 
 /** `composer audit --format=json`'s answer for `state.advisories`. */

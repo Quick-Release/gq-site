@@ -1,4 +1,5 @@
 import { runCloudflareCi } from "./ci.mjs";
+import { runCmsEdge } from "./cms-edge.mjs";
 import { runCustomHostname } from "./custom-hostname.mjs";
 import { runDeployToken } from "./deploy-token.mjs";
 import { runCloudflareMedia } from "./media.mjs";
@@ -21,6 +22,7 @@ const CLOUDFLARE_WORKFLOWS = new Map([
     "cloudflare custom-hostname status",
     ["gq cloudflare custom-hostname status [--json]", [], runCustomHostname],
   ],
+  ["cloudflare cms-edge", ["gq cloudflare cms-edge [--dry-run]", ["dryRun"], runCmsEdge]],
   ["cloudflare media", ["gq cloudflare media [--dry-run]", ["dryRun"], runCloudflareMedia]],
   ["cloudflare releases", ["gq cloudflare releases [--dry-run]", ["dryRun"], runReleases]],
 ]);

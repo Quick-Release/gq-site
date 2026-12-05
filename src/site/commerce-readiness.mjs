@@ -29,7 +29,8 @@
 //             Runtime to gate it, and the homepage loads nothing from a
 //             third-party host.
 //   media     `gq media check --upload`, as on a content Site.
-//   security  as on a content Site: keys and salts, integrity, composer audit.
+//   security  as on a content Site: keys and salts, the database user's
+//             grants, integrity, composer audit and the CMS's edge.
 //
 // Nothing creates an order, a customer or a sign-in. The cart probe leaves
 // what a visitor's first cart read leaves (an empty guest cart, whose handle

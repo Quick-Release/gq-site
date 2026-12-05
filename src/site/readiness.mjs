@@ -35,12 +35,14 @@
 //   security  the production CMS's WordPress keys and salts are set and long
 //             enough (names and lengths only); its core and WordPress.org
 //             plugins match their checksums, its plugins and themes are
-//             composer.lock's and its uploads hold no PHP (one read-only Ploi
-//             script); and composer audit finds no advisory for the Site's
-//             apps/cms/composer.lock (src/site/security.mjs).
+//             composer.lock's, its uploads hold no PHP and its database user
+//             has no more than WordPress needs (one read-only Ploi script);
+//             composer audit finds no advisory for the Site's
+//             apps/cms/composer.lock; and its hostname is proxied through
+//             Cloudflare with a rate limit on sign-in (src/site/security.mjs).
 //
 // Every check is read-only except the media upload probe, which deletes what
-// it uploads. Results never carry a secret's value or content. A check is
+// it uploads (the security checks' Ploi one-off script only reads). Results never carry a secret's value or content. A check is
 // { area, name, status, detail, action? } with media's statuses: ok,
 // not-ready, warn, skipped. The Site is "ready" only when nothing is
 // not-ready.

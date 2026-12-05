@@ -65,9 +65,11 @@ export function integrityMarker(project) {
 
 /**
  * The server script: WP-CLI's checksums, then PHP reports what is on disk as
- * one JSON line after `marker=`. `patched` are the plugins the Site patches.
+ * one JSON line after `marker=`. `patched` are the plugins the Site patches;
+ * `append` is more read-only script to run in the CMS's directory afterwards
+ * (security.mjs's database grants), so the server is asked once.
  */
-export function integrityScript({ path, marker, patched = [] }) {
+export function integrityScript({ path, marker, patched = [], append = "" }) {
   const pluginExclude = patched.length > 0 ? ` --exclude=${shellQuote(patched.join(","))}` : "";
   return `set -uo pipefail
 umask 077
@@ -136,7 +138,7 @@ echo '${marker}=' . json_encode([
     'uploads' => ['count' => $count, 'files' => $php],
 ], JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE) . "\\n";
 PHP
-`;
+${append}`;
 }
 
 function phpArray(map) {
@@ -301,9 +303,18 @@ async function listDirectory(path) {
 }
 
 /** The production CMS's integrity, by one read-only Ploi script. */
-export async function integrityReadiness({ ops, env, fetch, projectRoot }) {
+export async function integrityReadiness(options) {
+  return (await runIntegrity(options)).checks;
+}
+
+/**
+ * Runs the integrity script, with `append` after it, and resolves to its
+ * checks and the script's whole output (null when it didn't run in the CMS's
+ * directory), which `append`'s reader parses.
+ */
+export async function runIntegrity({ ops, env, fetch, projectRoot, append = "", pollMs }) {
   const name = "cms-integrity";
-  const add = (check) => [{ area: AREA, ...check }];
+  const add = (check) => ({ checks: [{ area: AREA, ...check }], output: null });
   if (!env.PLOI_API_TOKEN || !ops.ploi?.serverId || !ops.ploi?.siteId || !ops.domains?.admin) {
     return add(
       notReady(
@@ -336,11 +347,16 @@ export async function integrityReadiness({ ops, env, fetch, projectRoot }) {
       }),
       marker,
       patched,
+      append,
     });
     if (script.length > SCRIPT_LIMIT) {
       throw new Error(`the integrity script is longer than Ploi's ${SCRIPT_LIMIT} characters`);
     }
-    execution = await runServerScript(client, script, { user, what: "the integrity script" });
+    execution = await runServerScript(client, script, {
+      user,
+      what: "the integrity script",
+      ...(pollMs === undefined ? {} : { pollMs }),
+    });
   } catch (error) {
     return add(
       notReady(
@@ -361,13 +377,16 @@ export async function integrityReadiness({ ops, env, fetch, projectRoot }) {
   }
   const report = parseIntegrityReport(execution.output, marker);
   if (!report) {
-    return add(
-      notReady(
-        name,
-        `the integrity script reported nothing (exit ${execution.exit_code ?? "unknown"}): is PHP on the server's PATH?`,
-        "retry; if it persists, run it by hand on the server",
+    return {
+      ...add(
+        notReady(
+          name,
+          `the integrity script reported nothing (exit ${execution.exit_code ?? "unknown"}): is PHP on the server's PATH?`,
+          "retry; if it persists, run it by hand on the server",
+        ),
       ),
-    );
+      output: execution.output ?? "",
+    };
   }
-  return integrityChecks(report, entries);
+  return { checks: integrityChecks(report, entries), output: execution.output ?? "" };
 }

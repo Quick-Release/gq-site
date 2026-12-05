@@ -1,8 +1,9 @@
 // The scheduled security check (gq-platform ADR 0017) at the run() seam, as
 // the CI Worker's SecurityCheck Workflow runs it (infra/ci/security.ts):
 // `gq site check --security --alert` with only the Worker's PLOI_API_TOKEN,
-// COMPOSER_AUTH and GQ_SECURITY_DISCORD_WEBHOOK_URL, no Sigillo. Ploi (the
-// CMS's .env and its one-off scripts), Composer and Discord are stand-ins;
+// COMPOSER_AUTH, CLOUDFLARE_EDGE_CHECK_API_TOKEN and
+// GQ_SECURITY_DISCORD_WEBHOOK_URL, no Sigillo. Ploi (the CMS's .env and its
+// one-off scripts), Cloudflare's zone, Composer and Discord are stand-ins;
 // nothing here reaches the network.
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -16,6 +17,7 @@ import {
   composerAudit,
   ploiScripts,
 } from "../support/security-checks.mjs";
+import { EDGE_CHECK_TOKEN, securityResponse, securityState } from "../support/security-world.mjs";
 
 const OPS = Object.freeze({
   schemaVersion: 1,
@@ -23,6 +25,7 @@ const OPS = Object.freeze({
   variant: "content",
   domains: { admin: "admin.example.test", frontend: "www.example.test" },
   ploi: { serverId: "12", siteId: "34", systemUser: "fixture" },
+  cloudflare: { accountId: "account-1", zoneId: "zone-1", zoneName: "example.test" },
   sigillo: {
     apiUrl: "https://secrets.example.test",
     projectId: "PROJECT123",
@@ -37,20 +40,24 @@ const WORKER_ENV = Object.freeze({
   PLOI_API_TOKEN: "ploi-secret-token",
   COMPOSER_AUTH: '{"http-basic":{"proxy.composer.getquick.io":{"username":"u","password":"p"}}}',
   GQ_SECURITY_DISCORD_WEBHOOK_URL: WEBHOOK,
+  CLOUDFLARE_EDGE_CHECK_API_TOKEN: EDGE_CHECK_TOKEN,
 });
 
 const SALTS = [
-  "AUTH_KEY",
-  "SECURE_AUTH_KEY",
-  "LOGGED_IN_KEY",
-  "NONCE_KEY",
-  "AUTH_SALT",
-  "SECURE_AUTH_SALT",
-  "LOGGED_IN_SALT",
-  "NONCE_SALT",
-]
-  .map((name, index) => `${name}='${`salt${index}-${"0123456789abcdef".repeat(4)}`.slice(0, 64)}'`)
-  .join("\n");
+  "DB_NAME='fixture'",
+  ...[
+    "AUTH_KEY",
+    "SECURE_AUTH_KEY",
+    "LOGGED_IN_KEY",
+    "NONCE_KEY",
+    "AUTH_SALT",
+    "SECURE_AUTH_SALT",
+    "LOGGED_IN_SALT",
+    "NONCE_SALT",
+  ].map(
+    (name, index) => `${name}='${`salt${index}-${"0123456789abcdef".repeat(4)}`.slice(0, 64)}'`,
+  ),
+].join("\n");
 
 const ADVISORY = Object.freeze({
   "guzzlehttp/psr7": [
@@ -72,10 +79,14 @@ function world(overrides = {}) {
     scripts: [],
     advisories: {},
     alerts: [],
+    ...securityState({ host: "admin.example.test", database: "fixture" }),
     ...overrides,
   };
   const scripts = ploiScripts(state, { project: "fixture" });
-  const fetch = recordingFetch(({ method, url, headers, body }) => {
+  const fetch = recordingFetch((request) => {
+    const { method, url, headers, body } = request;
+    const edge = securityResponse(state, request, { zone: "zone-1" });
+    if (edge !== undefined) return edge;
     const { hostname, pathname } = new URL(url);
     if (hostname === "ploi.io") {
       assert.equal(headers.Authorization, `Bearer ${WORKER_ENV.PLOI_API_TOKEN}`);
@@ -127,11 +138,18 @@ test("--security runs only the Security area, with the Worker's two secrets", as
       ["security", "wp-plugin-checksums", "ok"],
       ["security", "wp-plugins-themes", "ok"],
       ["security", "uploads-php", "ok"],
+      ["security", "db-grants", "ok"],
       ["security", "composer-audit", "ok"],
+      ["security", "cms-proxied", "ok"],
+      ["security", "login-rate-limit", "ok"],
     ],
   );
-  // Only Ploi: no CMS, Frontend, media or Discord request.
-  assert.ok(fetch.requests.every(({ url }) => new URL(url).hostname === "ploi.io"));
+  // Only Ploi and the zone: no CMS, Frontend, media or Discord request.
+  assert.ok(
+    fetch.requests.every(({ url }) =>
+      ["ploi.io", "api.cloudflare.com"].includes(new URL(url).hostname),
+    ),
+  );
   assert.deepEqual(state.alerts, []);
   // composer audit on the Site's lock, with Composer's login, and nothing else run.
   assert.deepEqual(
@@ -143,8 +161,9 @@ test("--security runs only the Security area, with the Worker's two secrets", as
     [["composer", "audit --locked --no-dev --format=json --no-interaction", true]],
   );
   assert.equal(exec.calls[0].env.COMPOSER_AUTH, WORKER_ENV.COMPOSER_AUTH);
-  // One read-only script, as the CMS's system user.
+  // One read-only script, integrity and grants, as the CMS's system user.
   assert.equal(state.scripts.length, 1);
+  assert.match(state.scripts[0].content, /SHOW GRANTS FOR CURRENT_USER\(\)/u);
   assert.equal(state.scripts[0].user, "fixture");
   assert.match(
     state.scripts[0].content,

@@ -1,5 +1,7 @@
 // The CMS skeleton's apps/cms/config/application.php keeps sign-in and the
-// admin on HTTPS (FORCE_SSL_ADMIN) in every environment but development.
+// admin on HTTPS (FORCE_SSL_ADMIN) in every environment but development, and
+// makes getquick-theme WordPress's default theme (WP_DEFAULT_THEME), which
+// no core theme stands in for.
 // Runs the generated config under PHP with just enough of roots/wp-config
 // and oscarotero/env to load it.
 import assert from "node:assert/strict";
@@ -39,8 +41,8 @@ namespace Env {
 }
 `;
 
-// FORCE_SSL_ADMIN as the generated config defines it with `env`.
-async function forceSslAdmin(env = {}) {
+// A constant as the generated config defines it with `env`.
+async function configValue(name, env = {}) {
   const fixture = await createFixtureSite({
     ops: { schemaVersion: 1, project: "acme", variant: "content" },
   });
@@ -55,7 +57,7 @@ async function forceSslAdmin(env = {}) {
   await writeFile(
     join(cms, "index.php"),
     `<?php\nrequire __DIR__ . '/stubs.php';\nrequire __DIR__ . '/config/application.php';\n` +
-      "echo json_encode(Roots\\WPConfig\\Config::get('FORCE_SSL_ADMIN'));\n",
+      `echo json_encode(Roots\\WPConfig\\Config::get('${name}'));\n`,
   );
   const result = spawnSync("php", ["-n", "index.php"], {
     cwd: cms,
@@ -66,6 +68,8 @@ async function forceSslAdmin(env = {}) {
   return JSON.parse(result.stdout);
 }
 
+const forceSslAdmin = (env) => configValue("FORCE_SSL_ADMIN", env);
+
 test("production and staging force HTTPS for sign-in and the admin", { skip }, async () => {
   assert.equal(await forceSslAdmin(), true);
   assert.equal(await forceSslAdmin({ WP_ENV: "production" }), true);
@@ -74,4 +78,32 @@ test("production and staging force HTTPS for sign-in and the admin", { skip }, a
 
 test("development leaves it to WordPress", { skip }, async () => {
   assert.equal(await forceSslAdmin({ WP_ENV: "development" }), null);
+});
+
+test(
+  "getquick-theme is the theme WordPress installs with and falls back to",
+  { skip },
+  async () => {
+    assert.equal(await configValue("WP_DEFAULT_THEME"), "getquick-theme");
+    assert.equal(
+      await configValue("WP_DEFAULT_THEME", { WP_ENV: "development" }),
+      "getquick-theme",
+    );
+  },
+);
+
+test("neither CMS skeleton installs a core theme beside getquick-theme", async () => {
+  for (const variant of ["content", "commerce"]) {
+    const fixture = await createFixtureSite({
+      ops: { schemaVersion: 1, project: "acme", variant },
+    });
+    assert.equal((await fixture.run(["sync"])).code, 0);
+    const { require } = JSON.parse(await readSite(fixture.root, "apps/cms/composer.json"));
+    assert.ok(require["getquick/getquick-theme"], variant);
+    assert.deepEqual(
+      Object.keys(require).filter((name) => name.startsWith("wp-theme/")),
+      [],
+      variant,
+    );
+  }
 });

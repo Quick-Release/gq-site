@@ -96,6 +96,9 @@ export const optionalWorkerSecrets = Object.freeze({
   GETQUICK_CART_SESSION_SECRET: "GETQUICK_CART_SESSION_SECRET",
   TURNSTILE_SECRET: "TURNSTILE_SECRET",
   GITHUB_PACKAGES_TOKEN: "GITHUB_PACKAGES_TOKEN",
+  // The daily security check's read-only Cloudflare token for the CMS's edge
+  // (gq cloudflare cms-edge stores it in staging).
+  CLOUDFLARE_EDGE_CHECK_API_TOKEN: "CLOUDFLARE_EDGE_CHECK_API_TOKEN",
 });
 
 // A commerce Site's CI install refuses without the packages token, so its
