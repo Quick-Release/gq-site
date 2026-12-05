@@ -15,6 +15,13 @@ import {
   SCHEMA_QUERY,
   schemaQuery,
 } from "../../src/site/readiness.mjs";
+import {
+  answerBackups,
+  BACKUPS_BUCKET,
+  BACKUPS_OPS,
+  BACKUPS_SECRETS,
+  backupObjects,
+} from "../support/backups-bucket.mjs";
 import { createFixtureSite, recordingExec, recordingFetch } from "../support/fixture-site.mjs";
 
 const OPS = Object.freeze({
@@ -22,7 +29,8 @@ const OPS = Object.freeze({
   project: "fixture",
   variant: "content",
   domains: { admin: "admin.example.test", frontend: "www.example.test" },
-  ploi: { serverId: "12", siteId: "34", systemUser: "fixture" },
+  ploi: { serverId: "12", siteId: "34", systemUser: "fixture", database: "fixture_db" },
+  ...BACKUPS_OPS,
   media: { bucket: "fixture-media", domain: "media.example.test" },
   cloudflare: { accountId: "account-1" },
   wordpress: { plugins: ["gq-design", "wp-graphql", "wpgraphql-blocks", "s3-uploads"] },
@@ -36,6 +44,7 @@ const SECRETS = Object.freeze({
   CMS_CHECK_APP_PASSWORD: "abcd efgh ijkl mnop",
   FRONTEND_REFRESH_TOKEN: "fixture-refresh-token-0123456789abcdef0123",
   PUBLICATION_EVENT_SECRET: "fixture-event-signing-key-0123456789abcdef",
+  ...BACKUPS_SECRETS,
 });
 
 const CRONTAB = Object.freeze({
@@ -153,6 +162,8 @@ function world(overrides = {}) {
     nextId: 100,
     alerts: [],
     webhookStatus: 204,
+    // The backups bucket: a fresh backup and a recent passed restore test.
+    backups: backupObjects({ database: "fixture_db" }),
     ...overrides,
   };
 
@@ -302,6 +313,12 @@ function world(overrides = {}) {
       // The fleet's security webhook (gq site check --alert).
       state.alerts.push({ url, body: JSON.parse(body) });
       return new Response(null, { status: state.webhookStatus });
+    }
+    if (
+      hostname === "account-1.r2.cloudflarestorage.com" &&
+      pathname.startsWith(`/${BACKUPS_BUCKET}`)
+    ) {
+      return answerBackups({ method, url, headers, body }, state.backups);
     }
     if (hostname === "account-1.r2.cloudflarestorage.com") {
       if (!headers.authorization?.includes(`Credential=${SECRETS.S3_UPLOADS_KEY}/`)) {
@@ -1152,6 +1169,86 @@ test("without the Ploi token the keys and salts can't be checked, so the Site is
   assert.equal(code, 1);
   assert.equal(byName["wp-salts"].status, "not-ready");
   assert.match(byName["wp-salts"].detail, /can't be read without PLOI_API_TOKEN/u);
+});
+
+// --- scheduled database backups (gq-platform ADR 0017) -------------------------
+
+test("a fresh backup and a recent passed restore test are ready, by age and size only", async () => {
+  const { code, byName } = await check();
+
+  assert.equal(code, 0);
+  assert.equal(byName["db-backup"].area, "security");
+  assert.match(
+    byName["db-backup"].detail,
+    /^the newest database backup is 3 h old \(0\.0 MB\), kept 30 days$/u,
+  );
+  assert.equal(byName["db-restore-test"].status, "ok");
+  assert.match(
+    byName["db-restore-test"].detail,
+    /^the latest restore test passed 5 days ago \(db\//u,
+  );
+});
+
+test("a stale or missing backup makes the Site not ready, saying what to run", async () => {
+  const stale = await check({ backups: backupObjects({ database: "fixture_db", ageHours: 30 }) });
+  assert.equal(stale.code, 1);
+  assert.deepEqual(notReady(stale.report), ["db-backup"]);
+  assert.match(
+    stale.byName["db-backup"].detail,
+    /^the newest database backup under r2:\/\/fixture-db-backups\/db\/fixture_db\/ is 30 h old .*at most 26 h$/u,
+  );
+  assert.match(stale.byName["db-backup"].action, /pnpm ploi:backups/u);
+
+  const none = await check({ backups: new Map() });
+  assert.equal(none.code, 1);
+  assert.match(none.byName["db-backup"].detail, /^there is no database backup under /u);
+  assert.equal(none.byName["db-restore-test"].status, "warn");
+  assert.equal(none.byName["db-restore-test"].detail, "no restore test is recorded");
+});
+
+test("a failed restore test makes the Site not ready; an old one only warns", async () => {
+  const failed = await check({
+    backups: backupObjects({ database: "fixture_db", outcome: "failed" }),
+  });
+  assert.equal(failed.code, 1);
+  assert.deepEqual(notReady(failed.report), ["db-restore-test"]);
+  assert.match(
+    failed.byName["db-restore-test"].detail,
+    /failed: the import failed: ERROR 1064 \(42000\)$/u,
+  );
+
+  const old = await check({ backups: backupObjects({ database: "fixture_db", testDays: 40 }) });
+  assert.equal(old.code, 0);
+  assert.equal(old.byName["db-restore-test"].status, "warn");
+  assert.match(
+    old.byName["db-restore-test"].detail,
+    /passed 40 days ago; they're due every 35 days/u,
+  );
+});
+
+test("backups kept in the releases bucket, or without a key to list them, aren't ready", async () => {
+  const shared = await check({}, { ops: { ...OPS, releases: { bucket: "fixture-db-backups" } } });
+  assert.equal(shared.code, 1);
+  assert.match(
+    shared.byName["db-backup"].detail,
+    /backups.bucket is releases.bucket \(fixture-db-backups\): database backups need a bucket of their own/u,
+  );
+  assert.ok(!shared.fetch.requests.some(({ url }) => url.includes("/fixture-db-backups")));
+
+  const env = { ...SECRETS };
+  delete env.BACKUPS_R2_ACCESS_KEY_ID;
+  const unlisted = await check({}, { env });
+  assert.equal(unlisted.code, 1);
+  assert.match(
+    unlisted.byName["db-backup"].detail,
+    /can't be listed without BACKUPS_R2_ACCESS_KEY_ID/u,
+  );
+
+  const { backups, ...withoutBackups } = OPS;
+  assert.ok(backups);
+  const unset = await check({}, { ops: withoutBackups });
+  assert.equal(unset.code, 1);
+  assert.match(unset.byName["db-backup"].detail, /gq.ops.json needs backups.bucket/u);
 });
 
 const SIGILLO = Object.freeze({

@@ -54,6 +54,7 @@ import {
   skipped,
   warn,
 } from "./readiness.mjs";
+import { backupsReadiness } from "./backups.mjs";
 import { saltsReadiness } from "./security.mjs";
 
 const TIMEOUT = 30_000;
@@ -702,6 +703,7 @@ export async function commerceSiteReadiness({
     ...(await storefrontReadiness({ origin: storefront, env, fetch, signIn: cms.signIn })),
     ...(await commerceConsentReadiness({ ops, env, fetch, origin: storefront, cmsOrigin })),
     ...(await saltsReadiness({ ops, env, fetch })),
+    ...(await backupsReadiness({ ops, env, fetch, now })),
   ];
   const media = await productionMediaReadiness({ ops, env, fetch, upload, now });
   return result([...checks, ...media.checks.map((check) => ({ area: "media", ...check }))]);

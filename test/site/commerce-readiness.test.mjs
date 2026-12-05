@@ -9,6 +9,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { COMMERCE_ROUTES } from "../../src/site/commerce-readiness.mjs";
+import {
+  answerBackups,
+  BACKUPS_BUCKET,
+  BACKUPS_OPS,
+  BACKUPS_SECRETS,
+  backupObjects,
+} from "../support/backups-bucket.mjs";
 import { createFixtureSite, recordingExec, recordingFetch } from "../support/fixture-site.mjs";
 
 const OPS = Object.freeze({
@@ -16,7 +23,8 @@ const OPS = Object.freeze({
   project: "shop",
   variant: "commerce",
   domains: { admin: "shop-cms.example.test", frontend: "shop.example.test" },
-  ploi: { serverId: "12", siteId: "34", systemUser: "shop" },
+  ploi: { serverId: "12", siteId: "34", systemUser: "shop", database: "shop_db" },
+  ...BACKUPS_OPS,
   media: { bucket: "shop-media", domain: "media.example.test" },
   cloudflare: { accountId: "account-1" },
   wordpress: { plugins: ["gq-design", "woocommerce", "getquick-ecommerce", "s3-uploads"] },
@@ -33,6 +41,7 @@ const SECRETS = Object.freeze({
   GETQUICK_STOREFRONT_PROXY_SECRET: PROXY_SECRET,
   TURNSTILE_SECRET: "fixture-turnstile-secret",
   TURNSTILE_EXPECTED_HOSTNAMES: "shop.example.test",
+  ...BACKUPS_SECRETS,
 });
 
 // The CMS's WordPress keys and salts, as gq ploi provision generates them:
@@ -119,6 +128,8 @@ function world(overrides = {}) {
     bucket: new Map(),
     attachments: new Map(),
     nextId: 100,
+    // The backups bucket: a fresh backup and a recent passed restore test.
+    backups: backupObjects({ database: "shop_db" }),
     ...overrides,
   };
 
@@ -260,6 +271,12 @@ function world(overrides = {}) {
       if (method === "GET" && pathname === "/api/servers/12/crontabs") {
         return { data: state.crontabs };
       }
+    }
+    if (
+      hostname === "account-1.r2.cloudflarestorage.com" &&
+      pathname.startsWith(`/${BACKUPS_BUCKET}`)
+    ) {
+      return answerBackups({ method, url, headers, body }, state.backups);
     }
     if (hostname === "account-1.r2.cloudflarestorage.com") {
       if (!headers.authorization?.includes(`Credential=${SECRETS.S3_UPLOADS_KEY}/`)) {

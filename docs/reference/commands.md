@@ -43,9 +43,11 @@ gq ploi release [--ref <ref>] [--git-dir <dir>]
 gq ploi media [--dry-run]
 gq ploi fonts [--dry-run]
 gq ploi events [--dry-run]
+gq ploi backups [--dry-run]
 
 gq db sync [--yes]
 gq db backup
+gq db restore-test [--backup <key>] [--image <image>]
 
 gq cms start [--foreground] [ddev start arguments...]
 gq cms status
@@ -66,6 +68,7 @@ gq cloudflare dns list [--zone <id>] [--name <hostname>] [--type <type>]
 gq cloudflare deploy-token [--dry-run]
 gq cloudflare releases [--dry-run]
 gq cloudflare media [--dry-run]
+gq cloudflare backups [--dry-run]
 gq cloudflare custom-hostname [--dry-run]
 gq cloudflare custom-hostname status [--json]
 gq cloudflare ci [--dry-run]

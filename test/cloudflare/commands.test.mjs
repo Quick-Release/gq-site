@@ -520,6 +520,125 @@ test("cloudflare releases keeps an existing bucket and token", async () => {
   assert.ok(exec.calls.every(({ args }) => args[1] !== "set"));
 });
 
+// --- gq cloudflare backups ---------------------------------------------------
+
+const BACKUPS_OPS = Object.freeze({
+  ...OPS,
+  ploi: { database: "fixture_db" },
+  backups: { bucket: "fixture-db-backups", retentionDays: 45 },
+});
+
+test("cloudflare backups creates its own bucket with a retention rule, and a read/write and a write-only key", async () => {
+  const fixture = await site({ ops: BACKUPS_OPS });
+  const bucket = "fixture-db-backups";
+  const other = {
+    id: "Default Multipart Abort Rule",
+    enabled: true,
+    conditions: { prefix: "" },
+    abortMultipartUploadsTransition: { condition: { type: "Age", maxAge: 604800 } },
+  };
+  const { fetch, state } = fakeCloudflare({ lifecycle: { [bucket]: [other] } });
+  const { exec, secrets } = fakeSigillo();
+
+  const result = await fixture.run(["cloudflare", "backups"], { env: ENV, fetch, exec });
+
+  assert.equal(result.code, 0, result.stderr);
+  assert.deepEqual(state.buckets, [bucket]);
+  assert.deepEqual(state.lifecycle[bucket], [
+    other,
+    {
+      id: "gq-expire-db-backups-fixture_db",
+      enabled: true,
+      conditions: { prefix: "db/fixture_db/" },
+      deleteObjectsTransition: { condition: { type: "Age", maxAge: 45 * 86400 } },
+    },
+  ]);
+  const [temporary, operators, upload] = state.created;
+  assert.equal(temporary.name, "GETQUICK FIXTURE database backups bucket setup (temporary)");
+  assert.deepEqual(state.deleted, [temporary.id]);
+  const resource = "com.cloudflare.edge.r2.bucket.account-1_default_fixture-db-backups";
+  const groupNames = (token) =>
+    token.policies.flatMap((policy) =>
+      policy.permission_groups.map(({ id }) => PERMISSION_GROUPS.find((g) => g.id === id).name),
+    );
+  assert.equal(operators.name, "GETQUICK FIXTURE Database Backups R2");
+  assert.deepEqual(Object.keys(operators.policies[0].resources), [resource]);
+  assert.deepEqual(groupNames(operators), [
+    "Workers R2 Storage Bucket Item Read",
+    "Workers R2 Storage Bucket Item Write",
+  ]);
+  assert.equal(upload.name, "GETQUICK FIXTURE Database Backups Upload R2");
+  assert.deepEqual(Object.keys(upload.policies[0].resources), [resource]);
+  assert.deepEqual(groupNames(upload), ["Workers R2 Storage Bucket Item Write"]);
+  assert.equal(secrets.BACKUPS_R2_ACCESS_KEY_ID, operators.id);
+  assert.equal(secrets.BACKUPS_R2_SECRET_ACCESS_KEY, sha256(operators.value));
+  assert.equal(secrets.BACKUPS_UPLOAD_R2_ACCESS_KEY_ID, upload.id);
+  assert.equal(secrets.BACKUPS_UPLOAD_R2_SECRET_ACCESS_KEY, sha256(upload.value));
+  for (const token of [operators, upload]) assert.ok(!result.stdout.includes(token.value));
+});
+
+test("cloudflare backups changes nothing when the rule, tokens and keys exist, and updates a changed retention", async () => {
+  const bucket = "fixture-db-backups";
+  const rule = {
+    id: "gq-expire-db-backups-fixture_db",
+    enabled: true,
+    conditions: { prefix: "db/fixture_db/" },
+    deleteObjectsTransition: { condition: { type: "Age", maxAge: 45 * 86400 } },
+  };
+  const { fetch, state } = fakeCloudflare({
+    buckets: [bucket],
+    lifecycle: { [bucket]: [rule] },
+    tokens: [
+      { id: "t1", name: "GETQUICK FIXTURE Database Backups R2" },
+      { id: "t2", name: "GETQUICK FIXTURE Database Backups Upload R2" },
+    ],
+  });
+  const { exec } = fakeSigillo({
+    BACKUPS_R2_ACCESS_KEY_ID: "k",
+    BACKUPS_R2_SECRET_ACCESS_KEY: "s",
+    BACKUPS_UPLOAD_R2_ACCESS_KEY_ID: "k",
+    BACKUPS_UPLOAD_R2_SECRET_ACCESS_KEY: "s",
+  });
+
+  const same = await (
+    await site({ ops: BACKUPS_OPS })
+  ).run(["cloudflare", "backups"], {
+    env: ENV,
+    fetch,
+    exec,
+  });
+  assert.equal(same.code, 0, same.stderr);
+  assert.ok(
+    !fetch.requests.some(({ method, url }) => method === "PUT" && url.endsWith("/lifecycle")),
+  );
+  assert.ok(exec.calls.every(({ args }) => args[1] !== "set"));
+
+  const shorter = { ...BACKUPS_OPS, backups: { bucket } };
+  const changed = await (
+    await site({ ops: shorter })
+  ).run(["cloudflare", "backups"], {
+    env: ENV,
+    fetch,
+    exec,
+  });
+  assert.equal(changed.code, 0, changed.stderr);
+  assert.deepEqual(state.lifecycle[bucket], [
+    { ...rule, deleteObjectsTransition: { condition: { type: "Age", maxAge: 30 * 86400 } } },
+  ]);
+});
+
+test("cloudflare backups refuses a bucket shared with releases, media or CI", async () => {
+  for (const shared of ["fixture-releases", "fixture-media", "fixture-ci-backups"]) {
+    const fixture = await site({ ops: { ...BACKUPS_OPS, backups: { bucket: shared } } });
+    const { fetch } = fakeCloudflare();
+    const { exec } = fakeSigillo();
+    const result = await fixture.run(["cloudflare", "backups"], { env: ENV, fetch, exec });
+    assert.equal(result.code, 1, shared);
+    assert.match(result.stderr, /database backups need a bucket of their own/u);
+    assert.equal(fetch.requests.length, 0);
+  }
+});
+
 // --- gq cloudflare media -----------------------------------------------------
 
 test("cloudflare media creates the bucket, attaches its domain and stores S3_UPLOADS_*", async () => {

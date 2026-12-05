@@ -279,13 +279,22 @@
       "additionalProperties": false
     },
     "backups": {
+      "description": "Scheduled database backups (gq-platform ADR 0017): the server dumps the CMS's database daily (gq ploi backups) and gq site check reports the newest.",
       "type": "object",
       "properties": {
         "bucket": {
-          "type": "string"
+          "type": "string",
+          "description": "The R2 bucket the CMS's database backups go to: one of its own, never the releases, media or CI bucket (gq cloudflare backups creates it)."
         },
         "prefix": {
+          "description": "Where in the bucket: <prefix><ploi.database>/. Left out, \"db/\".",
           "type": "string"
+        },
+        "retentionDays": {
+          "description": "How many days a database backup is kept: the bucket's lifecycle rule deletes it after that (gq cloudflare backups sets it). Left out, 30.",
+          "type": "integer",
+          "minimum": 7,
+          "maximum": 3650
         }
       },
       "required": [

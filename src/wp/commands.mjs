@@ -32,7 +32,7 @@ import {
 } from "../db/sync.mjs";
 import { loadProjectContext } from "../ops/project-context.mjs";
 import { createPloiServerClient } from "../ploi/server-client.mjs";
-import { createR2Client } from "../r2.mjs";
+import { backupsClient } from "../db/backups.mjs";
 import { classifyWpCommand } from "./policy.mjs";
 
 export const WP_USAGE = [
@@ -184,11 +184,9 @@ export async function runWpCommand(argv, { cwd, env, fetch, io, interactive }) {
         "A write backs up first: gq.ops.json backups.bucket, cloudflare.accountId and ploi.database are required.",
       );
     }
-    r2 = createR2Client({
-      accountId: ops.cloudflare.accountId,
-      bucket: ops.backups.bucket,
-      accessKeyId: context.env.R2_ACCESS_KEY_ID,
-      secretAccessKey: context.env.R2_SECRET_ACCESS_KEY,
+    r2 = backupsClient({
+      config: { accountId: ops.cloudflare.accountId, bucket: ops.backups.bucket },
+      env: context.env,
       fetch,
     });
     const key = backupKey(ops.backups.prefix ?? "db/", ops.ploi.database);

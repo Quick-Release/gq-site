@@ -220,7 +220,7 @@ CF_ZONE_NAME=bnq.pt
 ADMIN_HOST=$PROJECT-cms.$CF_ZONE_NAME
 FRONTEND_HOST=$PROJECT-fe.$CF_ZONE_NAME
 MEDIA_HOST=$PROJECT-media.$CF_ZONE_NAME
-BUCKETS=("$PROJECT-releases" "$PROJECT-media" "$PROJECT-ci-backups")
+BUCKETS=("$PROJECT-releases" "$PROJECT-media" "$PROJECT-ci-backups" "$PROJECT-db-backups")
 
 site() { (cd "$SITE_DIR" && "$@"); }
 
@@ -316,6 +316,7 @@ say "which can't touch any other bucket."
 run pnpm exec gq sigillo run staging -- node "$CLEANUP" empty-bucket "$PROJECT-releases" R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY
 run pnpm exec gq sigillo run staging -- node "$CLEANUP" empty-bucket "$PROJECT-media" S3_UPLOADS_KEY S3_UPLOADS_SECRET
 run pnpm exec gq sigillo run staging -- node "$CLEANUP" empty-bucket "$PROJECT-ci-backups" CI_BACKUP_R2_ACCESS_KEY_ID CI_BACKUP_R2_SECRET_ACCESS_KEY
+run pnpm exec gq sigillo run staging -- node "$CLEANUP" empty-bucket "$PROJECT-db-backups" BACKUPS_R2_ACCESS_KEY_ID BACKUPS_R2_SECRET_ACCESS_KEY
 pause
 
 # ── 6 ─────────────────────────────────────────────────────────────────────

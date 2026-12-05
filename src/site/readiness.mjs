@@ -33,7 +33,9 @@
 //   media     `gq media check --upload`: an upload through the CMS lands on
 //             the media host and is served without it.
 //   security  the production CMS's WordPress keys and salts are set and long
-//             enough (src/site/security.mjs; names and lengths only).
+//             enough (src/site/security.mjs; names and lengths only), and its
+//             database is backed up daily to a bucket of its own, with a
+//             recent restore test that passed (src/site/backups.mjs).
 //
 // Every check is read-only except the media upload probe, which deletes what
 // it uploads. Results never carry a secret's value or content. A check is
@@ -53,6 +55,7 @@ import { siteFormsReadiness } from "../forms/readiness.mjs";
 import { crontabProblems, findCrontab, wpCronCrontab } from "../ploi/crontabs.mjs";
 import { EVENT_SECRET, inspectCmsEvents } from "../ploi/events.mjs";
 import { createPloiServerClient } from "../ploi/server-client.mjs";
+import { backupsReadiness } from "./backups.mjs";
 import { saltsReadiness } from "./security.mjs";
 
 const TIMEOUT = 30_000;
@@ -916,6 +919,7 @@ export async function siteReadiness({ ops, env, fetch, origin, upload = true, no
     ...(await consentReadiness({ ops, env, fetch, origin: frontend, languages })),
     ...(await siteFormsReadiness({ ops, env, fetch })),
     ...(await saltsReadiness({ ops, env, fetch })),
+    ...(await backupsReadiness({ ops, env, fetch, now })),
   ];
   const media = await productionMediaReadiness({ ops, env, fetch, upload, now });
   return result([...checks, ...media.checks.map((check) => ({ area: "media", ...check }))]);

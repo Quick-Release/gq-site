@@ -1,3 +1,4 @@
+import { runCloudflareBackups } from "./backups.mjs";
 import { runCloudflareCi } from "./ci.mjs";
 import { runCustomHostname } from "./custom-hostname.mjs";
 import { runDeployToken } from "./deploy-token.mjs";
@@ -8,6 +9,7 @@ import { runReleases } from "./releases.mjs";
 // token-manager token and store what they mint in Sigillo `staging`.
 // Command → [usage, the options it accepts, runner].
 const CLOUDFLARE_WORKFLOWS = new Map([
+  ["cloudflare backups", ["gq cloudflare backups [--dry-run]", ["dryRun"], runCloudflareBackups]],
   ["cloudflare ci", ["gq cloudflare ci [--dry-run]", ["dryRun"], runCloudflareCi]],
   [
     "cloudflare deploy-token",

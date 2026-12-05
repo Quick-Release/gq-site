@@ -372,6 +372,8 @@ function parseArguments(argv) {
     "--git-dir",
     "--url",
     "--uri",
+    "--backup",
+    "--image",
   ]);
   const repeatedValueOptions = new Set(["--path", "--query", "--uri"]);
   const booleanOptions = new Set([

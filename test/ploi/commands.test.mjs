@@ -1,4 +1,4 @@
-// The Ploi workflows (`gq ploi provision`, `release`, `media` and `events`) at the run()
+// The Ploi workflows (`gq ploi provision`, `release`, `media`, `events` and `backups`) at the run()
 // seam: a fixture site with content-site `ploi`, `releases`, `media` and
 // `domains` blocks, an in-memory Ploi and R2 behind a recording fetch, and a
 // recording exec standing in for git. Nothing here reaches the network.
@@ -97,7 +97,12 @@ function fakeProviders({
     const { hostname, pathname, search } = new URL(url);
     if (hostname.endsWith(".r2.cloudflarestorage.com")) {
       if (method === "HEAD") return new Response(null, { status: archived ? 200 : 404 });
-      if (method === "PUT") return new Response(null, { status: 200 });
+      if (method === "PUT") {
+        state.uploaded = [...(state.uploaded ?? []), new URL(url).pathname];
+        return new Response(null, { status: 200 });
+      }
+      // A listing: the backups bucket's upload key may only write.
+      if (method === "GET") return new Response(null, { status: state.uploadKeyLists ? 200 : 403 });
     }
     const path = `${pathname.replace("/api/servers/12", "")}${search}`;
     const route = `${method} ${path}`;
@@ -1058,4 +1063,92 @@ test("ploi fonts, media and events never write over an answer that isn't a .env"
     assert.equal(state.env, "A = 1\n");
     assert.ok(!fetch.requests.some(({ method }) => method === "PATCH"), command.join(" "));
   }
+});
+
+// --- gq ploi backups ---------------------------------------------------------
+
+const BACKUP_OPS = Object.freeze({ ...OPS, backups: { bucket: "fixture-db-backups" } });
+const UPLOAD_KEY = Object.freeze({
+  PLOI_API_TOKEN: "ploi-secret",
+  BACKUPS_UPLOAD_R2_ACCESS_KEY_ID: "0123456789abcdef0123456789abcdef",
+  BACKUPS_UPLOAD_R2_SECRET_ACCESS_KEY: "f".repeat(64),
+});
+
+test("ploi backups gives the server the upload key and the daily crontab, never showing the key", async () => {
+  const fixture = await site({ ops: BACKUP_OPS });
+  const { fetch, state } = fakeProviders();
+
+  const result = await fixture.run(["ploi", "backups"], { env: UPLOAD_KEY, fetch });
+
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(
+    state.env,
+    `${READY_ENV}${[
+      `GQ_DB_BACKUP_R2_ACCESS_KEY_ID='${UPLOAD_KEY.BACKUPS_UPLOAD_R2_ACCESS_KEY_ID}'`,
+      `GQ_DB_BACKUP_R2_SECRET_ACCESS_KEY='${UPLOAD_KEY.BACKUPS_UPLOAD_R2_SECRET_ACCESS_KEY}'`,
+      "GQ_DB_BACKUP_R2_ENDPOINT='https://account-1.r2.cloudflarestorage.com'",
+      "GQ_DB_BACKUP_BUCKET='fixture-db-backups'",
+      "GQ_DB_BACKUP_PREFIX='db/fixture_staging/'",
+    ].join("\n")}\n`,
+  );
+  const [crontab] = state.crontabs;
+  assert.equal(crontab.user, "fixture");
+  assert.match(crontab.frequency, /^\d{1,2} [1-4] \* \* \*$/u);
+  assert.equal(
+    crontab.command,
+    'cd /home/fixture/admin.example.test && PATH="/usr/local/bin:$PATH" flock -n /home/fixture/.gq-db-backup-admin.example.test.lock bash deploy/ploi/db-backup.sh >> logs/db-backup.log 2>&1',
+  );
+  // The upload key wrote its probe under the Site's prefix, and couldn't list.
+  assert.deepEqual(state.uploaded, ["/fixture-db-backups/db/fixture_staging/.gq-upload-check"]);
+  for (const secret of Object.values(UPLOAD_KEY)) {
+    assert.ok(!result.stdout.includes(secret) && !result.stderr.includes(secret));
+  }
+
+  const again = await fixture.run(["ploi", "backups"], { env: UPLOAD_KEY, fetch });
+  assert.equal(again.code, 0, again.stderr);
+  assert.match(again.stdout, /already backs up its database daily/u);
+  assert.equal(state.crontabs.length, 1);
+});
+
+test("ploi backups warns when the upload key can list the bucket", async () => {
+  const fixture = await site({ ops: BACKUP_OPS });
+  const { fetch } = fakeProviders({ state: { uploadKeyLists: true } });
+
+  const result = await fixture.run(["ploi", "backups"], { env: UPLOAD_KEY, fetch });
+
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(result.stderr, /the upload key can list fixture-db-backups: it should only write/u);
+});
+
+test("ploi backups --dry-run changes nothing; it needs the upload key and a bucket of its own", async () => {
+  const { fetch, state } = fakeProviders();
+  const dryRun = await (
+    await site({ ops: BACKUP_OPS })
+  ).run(["ploi", "backups", "--dry-run"], {
+    env: UPLOAD_KEY,
+    fetch,
+  });
+  assert.equal(dryRun.code, 0, dryRun.stderr);
+  assert.match(dryRun.stdout, /~ GQ_DB_BACKUP_R2_SECRET_ACCESS_KEY/u);
+  assert.match(dryRun.stdout, /\+ crontab \(fixture, /u);
+  assert.equal(state.env, READY_ENV);
+  assert.deepEqual(state.crontabs, []);
+
+  const missing = await (
+    await site({ ops: BACKUP_OPS })
+  ).run(["ploi", "backups"], {
+    env: { PLOI_API_TOKEN: "ploi-secret" },
+    fetch,
+  });
+  assert.equal(missing.code, 1);
+  assert.match(
+    missing.stderr,
+    /BACKUPS_UPLOAD_R2_ACCESS_KEY_ID .* are missing; run gq cloudflare backups/u,
+  );
+
+  const shared = await (
+    await site({ ops: { ...OPS, backups: { bucket: "fixture-releases" } } })
+  ).run(["ploi", "backups"], { env: UPLOAD_KEY, fetch });
+  assert.equal(shared.code, 1);
+  assert.match(shared.stderr, /backups.bucket is releases.bucket \(fixture-releases\)/u);
 });

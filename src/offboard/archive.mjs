@@ -480,7 +480,7 @@ function archiveItems(site, { configPath, now, session }) {
     ),
     todo(
       "Archive",
-      `${at}backups/ ← the ${archive.backups.length} database backups in r2://${ops.backups.bucket}/${archive.backupsFrom}`,
+      `${at}backups/ ← the ${backupsSummary(archive.backups)} in r2://${ops.backups.bucket}/${archive.backupsFrom}`,
       async (p) => {
         const source = await p.r2(ops.backups.bucket);
         const bucket = await p.r2(ARCHIVE_BUCKET);
@@ -490,7 +490,7 @@ function archiveItems(site, { configPath, now, session }) {
           const stored = await bucket.upload(
             `${archive.prefix}${path}`,
             listedBytes(response.body, backup, ops.backups.bucket, archive.prefix),
-            "application/gzip",
+            backup.key.endsWith(".json") ? "application/json" : "application/gzip",
           );
           session.files.push({ path, ...stored });
         }
@@ -1050,4 +1050,13 @@ async function deleteObjects(bucket, objects) {
       objects.slice(index, index + DELETE_CONCURRENCY).map(({ key }) => bucket.delete(key)),
     );
   }
+}
+
+// "the N database backups", and how many objects there are in all when
+// something sits beside them: the manifests scheduled backups write beside
+// each dump (gq-platform ADR 0017), or anything else under the prefix.
+function backupsSummary(objects) {
+  const dumps = objects.filter(({ key }) => key.endsWith(".sql.gz")).length;
+  const others = objects.length - dumps;
+  return `${dumps} database backups${others > 0 ? ` (${objects.length} objects in all)` : ""}`;
 }
