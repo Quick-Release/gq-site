@@ -30,6 +30,8 @@ pnpm cf:releases          # the CMS release bucket
 pnpm cf:media             # the media bucket on its own public domain
 pnpm ploi:media           # the CMS's .env points S3 Uploads at it
 pnpm ploi:fonts           # the CMS's .env gets the fleet's Google Fonts key
+pnpm cf:backups           # the database backups bucket, its retention and keys
+pnpm ploi:backups         # the CMS's .env gets the upload key; the daily backup crontab
 pnpm cf:ci                # Artifacts (in the EU), CI backups, the CI deploy token
 pnpm github:setup         # the push webhook (an Artifacts-only Site: nothing to do)
 pnpm git:artifacts setup  # an Artifacts-only Site: origin is Artifacts
@@ -296,14 +298,16 @@ needed.
 ## Database sync and backup
 
 Live → local only: no `gq` command sends a database to the server. Both run
-through `gq sigillo run <environment> --` for `PLOI_API_TOKEN`, the backup
-bucket's `R2_ACCESS_KEY_ID`/`R2_SECRET_ACCESS_KEY` and, for `sync`,
+through `gq sigillo run <environment> --` for `PLOI_API_TOKEN`, the backups
+bucket's `BACKUPS_R2_ACCESS_KEY_ID`/`BACKUPS_R2_SECRET_ACCESS_KEY` (while a
+Site still keeps its backups in its releases bucket, that bucket's
+`R2_ACCESS_KEY_ID`/`R2_SECRET_ACCESS_KEY`) and, for `sync`,
 `COMPOSER_AUTH` (from GQ Platform `ops`). Beside the `domains`, `ploi` and `cloudflare` values above,
 they read:
 
 ```json
 {
-  "backups": { "bucket": "example-releases", "prefix": "db/" },
+  "backups": { "bucket": "example-db-backups", "prefix": "db/", "retentionDays": 30 },
   "local": { "adminEmail": "dev@example.com", "frontendUrl": "http://localhost:4321" }
 }
 ```
@@ -324,6 +328,106 @@ import`, `search-replace`, `wp user`, `mysql`, …).
   terminal and needs `--yes` elsewhere. It relaunches itself with mkcert's
   public CA (`NODE_EXTRA_CA_CERTS`) so its last check can reach the local
   site over HTTPS.
+
+### Scheduled database backups
+
+Every Site's CMS database is backed up once a day to an R2 bucket of its own
+(gq-platform ADR 0017), and `gq site check` says when that stopped.
+
+- **Where:** `backups.bucket`, which must not be the releases, media or CI
+  bucket (`gq cloudflare backups`, `gq ploi backups` and `gq site check` refuse
+  one that is). Each dump is `<backups.prefix><ploi.database>/<UTC time>-<16
+random hex digits>.sql.gz`, with a `.json` manifest beside it: its size,
+  SHA-256, table prefix and WordPress version.
+- **How long:** the bucket's lifecycle rule `gq-expire-db-backups-<database>`
+  deletes this Site's dumps and manifests `backups.retentionDays` after upload
+  (from 7 to 3650; 30 when left out). Restore-test records stay.
+- **Who reaches it:** two keys, each scoped to that bucket alone. The
+  server's upload key (`BACKUPS_UPLOAD_R2_*`) only writes: it can't list or
+  read, so it can't find a backup to overwrite or delete, and the random part
+  of each name keeps it from guessing one. The operators' key
+  (`BACKUPS_R2_*`) reads, lists and writes, for restore tests, `gq db backup`
+  and `gq site check`. R2 encrypts every object at rest.
+- **When:** the server's crontab, as the site's system user, once a day at a
+  time fixed per Site between 01:00 and 04:59 server time, so the Sites of a
+  server don't all dump at once:
+  `cd /home/<user>/<domain> && PATH="/usr/local/bin:$PATH" flock -n /home/<user>/.gq-db-backup-<domain>.lock bash deploy/ploi/db-backup.sh >> logs/db-backup.log 2>&1`.
+  It runs on the server because the database is there, like WP-Cron
+  ([ADR 0022](https://github.com/Quick-Release/gq-site/blob/main/docs/adr/0022-run-wordpress-scheduled-events-from-a-server-cron.md)),
+  and needs no Ploi token anywhere but the operator's machine.
+- **What runs:** the managed `deploy/ploi/db-backup.sh`, which a CMS release
+  ships. It runs `wp db export` (read-only: the same check as `gq db backup`'s
+  script keeps write commands out of it), gzips it into a private temporary
+  file and checks it, signs two 15-minute upload URLs in PHP with the upload
+  key from the site-root `.env` (`GQ_DB_BACKUP_*`), and uploads the dump and
+  its manifest with `curl`, the URL on stdin. It logs one line per run to
+  `logs/db-backup.log`: `GQ_DB_BACKUP=success … KEY=… BYTES=… SHA256=…`, or
+  `GQ_DB_BACKUP=failed … EXIT_CODE=…`. It never prints the key, a URL or the
+  database.
+
+Setting it up, for a new Site or one that has kept its backups in its
+releases bucket:
+
+```sh
+# gq.ops.json: "backups": { "bucket": "<project>-db-backups" }  (a new bucket)
+pnpm exec gq sync          # ships deploy/ploi/db-backup.sh and the scripts below
+pnpm cf:backups            # gq cloudflare backups: the bucket, its rule, both keys
+pnpm push fix              # a CMS release puts db-backup.sh on the server
+pnpm ploi:backups          # gq ploi backups: GQ_DB_BACKUP_* and the crontab
+pnpm ci:deploy             # the daily security check gets BACKUPS_R2_*
+pnpm db:restore-test       # once the first backup is there
+pnpm site:check            # db-backup and db-restore-test, in Security
+```
+
+- `cloudflare backups` creates the bucket (with a 1-hour token, deleted after)
+  and sets the lifecycle rule, keeping the bucket's other rules; it mints
+  "Database Backups R2" (object read/write) → `BACKUPS_R2_ACCESS_KEY_ID` /
+  `BACKUPS_R2_SECRET_ACCESS_KEY` and "Database Backups Upload R2" (object
+  write only) → `BACKUPS_UPLOAD_R2_ACCESS_KEY_ID` /
+  `BACKUPS_UPLOAD_R2_SECRET_ACCESS_KEY`, in Sigillo `staging`. A changed
+  `retentionDays` updates the rule on the next run.
+- `ploi backups` sets the site `.env`'s `GQ_DB_BACKUP_*` lines (the upload
+  key, the bucket, its endpoint and this Site's prefix; the script reads them
+  from the site-root `.env`, so they apply without a release) and adds the
+  crontab, then writes a small probe (`.gq-upload-check`, under the Site's
+  prefix, which the rule expires) with the upload key and warns if that key
+  can also list the bucket.
+- Backups already in the releases bucket stay there until someone deletes
+  them: no rule expires them, and `gq offboard --archive` copies only those in
+  `backups.bucket`.
+
+#### Restore tests
+
+`gq db restore-test` (`pnpm db:restore-test`, which needs Docker, as DDEV
+does) proves the newest backup restores, and records it:
+
+1. downloads the newest dump (or `--backup <key>`) into a private temporary
+   directory, checks its size and SHA-256 against its manifest, and that it
+   decompresses;
+2. starts a disposable database in Docker, MySQL 8.4 (MariaDB 11.4 for a
+   MariaDB dump; `--image` picks another), with no published port, and imports
+   the dump;
+3. checks WordPress's core tables exist under the table prefix, the options
+   hold `siteurl` and `home`, and there is at least one user;
+4. removes the container, its volume and the files, whatever happened;
+5. writes `restore-tests/<database>/<UTC time>.json` to the backups bucket:
+   when, which backup (key, upload time, size, SHA-256, how it was verified),
+   the image, the import time, the table, post and user counts, `outcome`
+   (`passed` or `failed`) and, when it failed, why. A database error is
+   recorded by its code (`ERROR 1064 (42000)`), never its message, which can
+   quote the dump.
+
+It exits 1 when the test failed. Nothing reaches the live database or the
+local DDEV one, and only counts and names are printed. Run it monthly:
+`gq site check` warns when the latest passed restore test is older than 35
+days or there is none, and fails readiness when the latest one failed.
+
+`gq site check` fails readiness (`db-backup`, in Security) when the newest
+dump is missing or older than 26 hours, the bucket isn't one of its own, or
+the operators' key is missing; with `--alert`, those go to the fleet's Discord
+channel. Both checks are in the Security area, so the CI Worker's
+[scheduled security check](#scheduled-security-check) runs them daily with
+the `BACKUPS_R2_*` `pnpm ci:deploy` binds.
 
 ## Cloudflare provisioning and CI
 
@@ -466,9 +570,11 @@ pnpm exec gq site check --security --alert
 
 `--security` runs only `gq site check`'s Security area, which needs only the
 Worker's `PLOI_API_TOKEN`, `COMPOSER_AUTH` and, for the edge checks,
-`CLOUDFLARE_EDGE_CHECK_API_TOKEN` (see [the checks](#security-checks)).
-`pnpm ci:deploy` binds the edge token from Sigillo staging once
-`gq cloudflare cms-edge` has stored it there; until then the edge checks
+`CLOUDFLARE_EDGE_CHECK_API_TOKEN` and, for the backup checks, the backups
+bucket's `BACKUPS_R2_ACCESS_KEY_ID` / `BACKUPS_R2_SECRET_ACCESS_KEY` (see
+[the checks](#security-checks)). `pnpm ci:deploy` binds the edge token and
+the backups key from Sigillo staging once `gq cloudflare cms-edge` and
+`gq cloudflare backups` have stored them there; until then those checks
 fail, and alert, every day. When a check fails, `--alert` posts the
 failed checks to the fleet's Discord channel through the Worker's
 `GQ_SECURITY_DISCORD_WEBHOOK_URL`, and the run fails. It is never retried, so
@@ -500,6 +606,8 @@ failures); `pnpm site:check` runs it with every other check.
 | `db-grants`           | the CMS's database user has a global privilege, one on another database, `PROXY` or `WITH GRANT OPTION` (more than WordPress needs on its own database only warns; privileges only, never credentials)                                       |
 | `cms-proxied`         | a `domains.admin` A, AAAA or CNAME record in `cloudflare.zoneId` is DNS only, or there is none                                                                                                                                               |
 | `login-rate-limit`    | no enabled rate-limiting rule in the zone limits `wp-login.php` (`gq cloudflare cms-edge` adds one)                                                                                                                                          |
+| `db-backup`           | the newest scheduled database backup in `backups.bucket` is missing or older than 26 hours, the bucket is the releases, media or CI one, or `BACKUPS_R2_*` is missing ([scheduled backups](#scheduled-database-backups))                     |
+| `db-restore-test`     | the latest restore test recorded by `gq db restore-test` failed (none, or one older than 35 days, only warns)                                                                                                                                |
 
 The four integrity checks and `db-grants` come from one read-only Ploi
 script, run as the CMS's system user; it reports paths, package names,

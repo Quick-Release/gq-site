@@ -1,10 +1,15 @@
+import { runRestoreTest } from "./restore-test.mjs";
 import { runBackup, runSync } from "./sync.mjs";
 
-// Database sync and backup: live → local only.
+// Database sync, backup and restore test: live → local only.
 // Command → [usage, the options it accepts, runner].
 const DB_COMMANDS = new Map([
   ["db sync", ["gq db sync [--yes]", ["yes"], runSync]],
   ["db backup", ["gq db backup", [], runBackup]],
+  [
+    "db restore-test",
+    ["gq db restore-test [--backup <key>] [--image <image>]", ["backup", "image"], runRestoreTest],
+  ],
 ]);
 
 export const DB_USAGE = [...DB_COMMANDS.values()].map(([usage]) => usage);

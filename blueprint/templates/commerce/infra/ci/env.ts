@@ -47,4 +47,9 @@ export type Bindings = CiBindings & {
   // zone's rate-limiting rules with (gq cloudflare cms-edge stores it in
   // Sigillo staging; pnpm ci:deploy binds it when there).
   CLOUDFLARE_EDGE_CHECK_API_TOKEN?: string;
+  // Its read/write key on the database backups bucket, to list the newest
+  // backup and restore test (gq cloudflare backups stores it in Sigillo
+  // staging; pnpm ci:deploy binds it when there).
+  BACKUPS_R2_ACCESS_KEY_ID?: string;
+  BACKUPS_R2_SECRET_ACCESS_KEY?: string;
 };

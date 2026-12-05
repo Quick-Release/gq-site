@@ -99,6 +99,10 @@ export const optionalWorkerSecrets = Object.freeze({
   // The daily security check's read-only Cloudflare token for the CMS's edge
   // (gq cloudflare cms-edge stores it in staging).
   CLOUDFLARE_EDGE_CHECK_API_TOKEN: "CLOUDFLARE_EDGE_CHECK_API_TOKEN",
+  // Its read/write key on the database backups bucket, to list the newest
+  // backup and restore test (gq cloudflare backups stores it in staging).
+  BACKUPS_R2_ACCESS_KEY_ID: "BACKUPS_R2_ACCESS_KEY_ID",
+  BACKUPS_R2_SECRET_ACCESS_KEY: "BACKUPS_R2_SECRET_ACCESS_KEY",
 });
 
 // A commerce Site's CI install refuses without the packages token, so its

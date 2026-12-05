@@ -24,6 +24,10 @@
 //   login-rate-limit  the zone has an enabled rate-limiting rule on
 //                     wp-login.php (gq cloudflare cms-edge adds one, which
 //                     also covers xmlrpc.php).
+//   db-backup, db-restore-test
+//                     the newest scheduled database backup is fresh and the
+//                     latest recorded restore test passed, read from the
+//                     backups bucket with BACKUPS_R2_* (backups.mjs).
 //
 // The Ploi site's .env is read once (salts, and DB_NAME for the grants), and
 // one Ploi script reports integrity and grants. The Cloudflare checks read
@@ -52,6 +56,7 @@ import { parseDotenv } from "../dotenv-text.mjs";
 import { createPloiServerClient } from "../ploi/server-client.mjs";
 import { PLATFORM_LOCATION, platformSecrets } from "../sigillo/platform.mjs";
 import { composerAuditReadiness } from "./advisories.mjs";
+import { backupsReadiness } from "./backups.mjs";
 import { runIntegrity } from "./integrity.mjs";
 import { messageOf, notReady, ok, warn } from "./readiness.mjs";
 
@@ -84,7 +89,15 @@ const inArea = (check) => ({ area: SECURITY_AREA, ...check });
  * one Ploi script reports the CMS's integrity and its database user's grants.
  * `exec` and `projectRoot` run composer audit in the Site's checkout.
  */
-export async function securityReadiness({ ops, env, fetch, exec, projectRoot, pollMs }) {
+export async function securityReadiness({
+  ops,
+  env,
+  fetch,
+  exec,
+  projectRoot,
+  pollMs,
+  now = Date.now,
+}) {
   const cmsEnv = await readCmsEnv({ ops, env, fetch });
   const integrity = await runIntegrity({
     ops,
@@ -100,6 +113,7 @@ export async function securityReadiness({ ops, env, fetch, exec, projectRoot, po
     inArea(grantsCheck({ cmsEnv, output: integrity.output })),
     ...(await composerAuditReadiness({ projectRoot, env, exec })),
     ...(await edgeChecks({ ops, env, fetch })).map(inArea),
+    ...(await backupsReadiness({ ops, env, fetch, now })),
   ];
 }
 

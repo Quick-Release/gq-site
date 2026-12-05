@@ -46,8 +46,8 @@ import {
 import { syncLocalDesign } from "../cms/local-design.mjs";
 import { isCommerce } from "../manifest/variant.mjs";
 import { LIST_TABLES_SQL, anonymisationSql } from "./anonymise.mjs";
+import { backupsClient } from "./backups.mjs";
 import { createPloiServerClient } from "../ploi/server-client.mjs";
-import { createR2Client } from "../r2.mjs";
 import { createReporter } from "../cli/reporter.mjs";
 
 const gqBin = fileURLToPath(new URL("../../bin/gq.mjs", import.meta.url));
@@ -277,11 +277,11 @@ async function runDatabase({ context, parsed, env, fetch, exec, io, interactive,
     }
   }
 
-  const r2 = createR2Client({
-    accountId: ops.cloudflare.accountId,
-    bucket: config.bucket,
-    accessKeyId: context.env.R2_ACCESS_KEY_ID,
-    secretAccessKey: context.env.R2_SECRET_ACCESS_KEY,
+  // The backups bucket's own key, or the releases bucket's while a Site
+  // still keeps its backups there.
+  const r2 = backupsClient({
+    config: { accountId: ops.cloudflare.accountId, bucket: config.bucket },
+    env: context.env,
     fetch,
   });
   const client = createPloiServerClient({

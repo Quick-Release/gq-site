@@ -534,7 +534,7 @@ SIGILLO_PROJECT_ID="$SIGILLO_PROJECT_ID" node --input-type=module -e '
     },
     releases: { bucket: `${project}-releases`, prefix: "admin/" },
     media: { bucket: `${project}-media`, domain: media },
-    backups: { bucket: `${project}-releases`, prefix: "db/" },
+    backups: { bucket: `${project}-db-backups`, prefix: "db/" },
     local: { adminEmail: "dev@tipme.to" },
     artifacts: { namespace: project, repo: project },
     ci: { worker: `${project}-ci`, backupBucket: `${project}-ci-backups` },
@@ -650,6 +650,8 @@ step "deploy-token: the Frontend's Alchemy deploy token"
 step "releases: the $PROJECT-releases bucket and its key"
 step "media: the $PROJECT-media bucket on https://$MEDIA_HOST, and its key"
 step "ploi:media: writes the media key into the Ploi site's .env (S3_UPLOADS_*)"
+step "backups: the $PROJECT-db-backups bucket, its retention rule, and its read/write and upload keys"
+step "ploi:backups: the upload key into the Ploi site's .env (GQ_DB_BACKUP_*), and the daily backup crontab"
 step "ci: the Artifacts repo, the $PROJECT-ci-backups bucket and the CI deploy token"
 step "frontend:secrets: the Frontend's refresh token and event key, generated into Sigillo staging"
 step "ploi:events: the event key into the Ploi site's .env, and the every-minute retry crontab"
@@ -658,6 +660,8 @@ run pnpm cf:deploy-token
 run pnpm cf:releases
 run pnpm cf:media
 run pnpm ploi:media
+run pnpm cf:backups
+run pnpm ploi:backups
 run pnpm cf:ci
 open_url "https://dash.cloudflare.com/$CF_ACCOUNT_ID/r2/default/buckets/$PROJECT-ci-backups/settings"
 step "Under Object lifecycle rules, check for an enabled rule that expires objects after 7 days across all prefixes."

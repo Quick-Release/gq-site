@@ -82,6 +82,44 @@ All notable changes to `@getquick/site` are recorded here. Versions follow
   `pnpm site:check`. Narrow the database user's grants if `db-grants` warns.
   Dropping `twentytwentyfive` and setting `WP_DEFAULT_THEME` is optional,
   by hand: see [Generate and sync a site](docs/guides/sites.md).
+- **Every Site's CMS database is backed up daily to a bucket of its own**
+  (gq-platform ADR 0017). `gq cloudflare backups` (`pnpm cf:backups`) creates
+  gq.ops.json `backups.bucket`, which may no longer be the releases, media or
+  CI bucket, with a lifecycle rule that deletes the Site's dumps
+  `backups.retentionDays` after upload (new; 30 when left out), and mints two
+  keys scoped to it: an operators' read/write key (`BACKUPS_R2_*`) and a
+  write-only upload key for the server (`BACKUPS_UPLOAD_R2_*`), into Sigillo
+  `staging`. `gq ploi backups` (`pnpm ploi:backups`) gives the site `.env` the
+  upload key (`GQ_DB_BACKUP_*`) and adds a daily crontab, at a time fixed per
+  Site, that runs the new managed `deploy/ploi/db-backup.sh`: `wp db export`,
+  gzipped, checked and uploaded with a manifest (size, SHA-256, table prefix,
+  WordPress version) under a name the upload key can't guess, through URLs
+  signed on the server, never showing the key or the database.
+- **`gq db restore-test`** (`pnpm db:restore-test`) restores the newest
+  backup (or `--backup <key>`) into a disposable MySQL 8.4 or MariaDB 11.4
+  container (`--image` picks another), checks it against its manifest and
+  that WordPress's core tables, `siteurl`, `home` and a user are there, removes
+  everything, and records when, which backup, the image, counts and the
+  outcome in `restore-tests/<database>/` in the backups bucket. Database errors
+  are recorded by code only. Needs Docker.
+- **`gq site check`** reports, in Security: `db-backup`, not ready when the
+  newest backup is missing or older than 26 hours, the bucket is shared or its
+  key is missing; and `db-restore-test`, not ready when the latest restore
+  test failed, a warning when it is older than 35 days or there is none.
+  Both run with `--security`, so the CI Worker's daily security check covers
+  them and `--alert` sends their failures to the fleet's Discord channel;
+  `gq ci deploy` binds `BACKUPS_R2_*` to the Worker when Sigillo staging has
+  them.
+- `gq db backup`, `gq db sync` and `gq wp` read the backups bucket with
+  `BACKUPS_R2_*`, falling back to the releases bucket's `R2_*` while a Site
+  still keeps its backups there. `gq offboard --archive` counts only dumps as
+  database backups.
+- Existing Sites: bump `@getquick/site`, set `backups.bucket` to a new bucket
+  (for example `<project>-db-backups`), run `gq sync`, `pnpm cf:backups`,
+  release the CMS, then `pnpm ploi:backups` and `pnpm ci:deploy`, and
+  `pnpm db:restore-test` once
+  the first backup is there. See
+  [Scheduled database backups](docs/guides/provisioning.md#scheduled-database-backups).
 
 ## 0.45.3 — 2026-12-05
 

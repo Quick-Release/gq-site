@@ -342,7 +342,33 @@ export const manifestSchema = z
       .describe("Composer registries only this Site installs from, beside the fleet's."),
     releases: z.strictObject({ bucket: z.string(), prefix: z.string().optional() }).optional(),
     media: z.strictObject({ bucket: z.string(), domain: hostname }).optional(),
-    backups: z.strictObject({ bucket: z.string(), prefix: z.string().optional() }).optional(),
+    backups: z
+      .strictObject({
+        bucket: z
+          .string()
+          .describe(
+            "The R2 bucket the CMS's database backups go to: one of its own, never the " +
+              "releases, media or CI bucket (gq cloudflare backups creates it).",
+          ),
+        prefix: z
+          .string()
+          .optional()
+          .describe('Where in the bucket: <prefix><ploi.database>/. Left out, "db/".'),
+        retentionDays: z
+          .int()
+          .min(7)
+          .max(3650)
+          .optional()
+          .describe(
+            "How many days a database backup is kept: the bucket's lifecycle rule deletes " +
+              "it after that (gq cloudflare backups sets it). Left out, 30.",
+          ),
+      })
+      .optional()
+      .describe(
+        "Scheduled database backups (gq-platform ADR 0017): the server dumps the CMS's " +
+          "database daily (gq ploi backups) and gq site check reports the newest.",
+      ),
     local: z
       .strictObject({ adminEmail: z.string().optional(), frontendUrl: z.string().optional() })
       .optional(),

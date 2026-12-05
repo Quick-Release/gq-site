@@ -1,15 +1,23 @@
 // The scheduled security check (gq-platform ADR 0017) at the run() seam, as
 // the CI Worker's SecurityCheck Workflow runs it (infra/ci/security.ts):
 // `gq site check --security --alert` with only the Worker's PLOI_API_TOKEN,
-// COMPOSER_AUTH, CLOUDFLARE_EDGE_CHECK_API_TOKEN and
+// COMPOSER_AUTH, CLOUDFLARE_EDGE_CHECK_API_TOKEN, BACKUPS_R2_* and
 // GQ_SECURITY_DISCORD_WEBHOOK_URL, no Sigillo. Ploi (the CMS's .env and its
-// one-off scripts), Cloudflare's zone, Composer and Discord are stand-ins;
+// one-off scripts), Cloudflare's zone, the backups bucket, Composer and
+// Discord are stand-ins;
 // nothing here reaches the network.
 import assert from "node:assert/strict";
 import test from "node:test";
 
 import { auditCheck, parseComposerAudit } from "../../src/site/advisories.mjs";
 import { securityCheckSchedule } from "../../src/site/schedule.mjs";
+import {
+  answerBackups,
+  BACKUPS_BUCKET,
+  BACKUPS_OPS,
+  BACKUPS_SECRETS,
+  backupObjects,
+} from "../support/backups-bucket.mjs";
 import { createFixtureSite, recordingExec, recordingFetch } from "../support/fixture-site.mjs";
 import {
   CHECKOUT_FILES,
@@ -24,8 +32,9 @@ const OPS = Object.freeze({
   project: "fixture",
   variant: "content",
   domains: { admin: "admin.example.test", frontend: "www.example.test" },
-  ploi: { serverId: "12", siteId: "34", systemUser: "fixture" },
+  ploi: { serverId: "12", siteId: "34", systemUser: "fixture", database: "fixture_db" },
   cloudflare: { accountId: "account-1", zoneId: "zone-1", zoneName: "example.test" },
+  ...BACKUPS_OPS,
   sigillo: {
     apiUrl: "https://secrets.example.test",
     projectId: "PROJECT123",
@@ -41,6 +50,7 @@ const WORKER_ENV = Object.freeze({
   COMPOSER_AUTH: '{"http-basic":{"proxy.composer.getquick.io":{"username":"u","password":"p"}}}',
   GQ_SECURITY_DISCORD_WEBHOOK_URL: WEBHOOK,
   CLOUDFLARE_EDGE_CHECK_API_TOKEN: EDGE_CHECK_TOKEN,
+  ...BACKUPS_SECRETS,
 });
 
 const SALTS = [
@@ -79,6 +89,7 @@ function world(overrides = {}) {
     scripts: [],
     advisories: {},
     alerts: [],
+    backups: backupObjects({ database: "fixture_db" }),
     ...securityState({ host: "admin.example.test", database: "fixture" }),
     ...overrides,
   };
@@ -88,6 +99,12 @@ function world(overrides = {}) {
     const edge = securityResponse(state, request, { zone: "zone-1" });
     if (edge !== undefined) return edge;
     const { hostname, pathname } = new URL(url);
+    if (
+      hostname === "account-1.r2.cloudflarestorage.com" &&
+      pathname.startsWith(`/${BACKUPS_BUCKET}`)
+    ) {
+      return answerBackups({ method, url, headers, body }, state.backups);
+    }
     if (hostname === "ploi.io") {
       assert.equal(headers.Authorization, `Bearer ${WORKER_ENV.PLOI_API_TOKEN}`);
       if (method === "GET" && pathname === "/api/servers/12/sites/34/env") {
@@ -124,7 +141,7 @@ async function scheduled(overrides = {}, { env = WORKER_ENV, ops = OPS, files = 
 const byName = (stdout) =>
   Object.fromEntries(JSON.parse(stdout).checks.map((check) => [check.name, check]));
 
-test("--security runs only the Security area, with the Worker's two secrets", async () => {
+test("--security runs only the Security area, with the Worker's secrets", async () => {
   const { code, stdout, stderr, fetch, exec, state } = await scheduled();
 
   assert.equal(code, 0, stderr);
@@ -142,13 +159,21 @@ test("--security runs only the Security area, with the Worker's two secrets", as
       ["security", "composer-audit", "ok"],
       ["security", "cms-proxied", "ok"],
       ["security", "login-rate-limit", "ok"],
+      ["security", "db-backup", "ok"],
+      ["security", "db-restore-test", "ok"],
     ],
   );
-  // Only Ploi and the zone: no CMS, Frontend, media or Discord request.
+  // Only Ploi, the zone and the backups bucket: no CMS, Frontend, media or
+  // Discord request.
   assert.ok(
-    fetch.requests.every(({ url }) =>
-      ["ploi.io", "api.cloudflare.com"].includes(new URL(url).hostname),
-    ),
+    fetch.requests.every(({ url }) => {
+      const { hostname, pathname } = new URL(url);
+      return (
+        ["ploi.io", "api.cloudflare.com"].includes(hostname) ||
+        (hostname === "account-1.r2.cloudflarestorage.com" &&
+          pathname.startsWith(`/${BACKUPS_BUCKET}`))
+      );
+    }),
   );
   assert.deepEqual(state.alerts, []);
   // composer audit on the Site's lock, with Composer's login, and nothing else run.
@@ -360,4 +385,26 @@ test("each Site gets its own daily slot between 03:00 and 04:59 UTC", () => {
   }
   assert.ok(slots.size > 1);
   assert.equal(securityCheckSchedule("larkspur"), "14 4 * * *");
+});
+
+test("a stale backup alerts through the Worker's webhook; without the bound backups key it can't be listed", async () => {
+  const stale = await scheduled({
+    backups: backupObjects({ database: "fixture_db", ageHours: 50 }),
+  });
+  assert.equal(stale.code, 1);
+  assert.equal(byName(stale.stdout)["db-backup"].status, "not-ready");
+  assert.match(
+    stale.state.alerts[0].body.content,
+    /^- db-backup: the newest database backup .* is 2 days old/mu,
+  );
+
+  const env = { ...WORKER_ENV };
+  delete env.BACKUPS_R2_ACCESS_KEY_ID;
+  delete env.BACKUPS_R2_SECRET_ACCESS_KEY;
+  const unbound = await scheduled({}, { env });
+  assert.equal(unbound.code, 1);
+  assert.match(
+    byName(unbound.stdout)["db-backup"].detail,
+    /can't be listed without BACKUPS_R2_ACCESS_KEY_ID/u,
+  );
 });

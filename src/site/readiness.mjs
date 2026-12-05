@@ -39,7 +39,9 @@
 //             has no more than WordPress needs (one read-only Ploi script);
 //             composer audit finds no advisory for the Site's
 //             apps/cms/composer.lock; and its hostname is proxied through
-//             Cloudflare with a rate limit on sign-in (src/site/security.mjs).
+//             Cloudflare with a rate limit on sign-in (src/site/security.mjs);
+//             and its database is backed up daily to a bucket of its own, with
+//             a recent restore test that passed (src/site/backups.mjs).
 //
 // Every check is read-only except the media upload probe, which deletes what
 // it uploads (the security checks' Ploi one-off script only reads). Results never carry a secret's value or content. A check is
@@ -930,7 +932,7 @@ export async function siteReadiness({
     ...(await cmsDeliveryReadiness({ ops, env, fetch })),
     ...(await consentReadiness({ ops, env, fetch, origin: frontend, languages })),
     ...(await siteFormsReadiness({ ops, env, fetch })),
-    ...(await securityReadiness({ ops, env, fetch, exec, projectRoot })),
+    ...(await securityReadiness({ ops, env, fetch, exec, projectRoot, now })),
   ];
   const media = await productionMediaReadiness({ ops, env, fetch, upload, now });
   return result([...checks, ...media.checks.map((check) => ({ area: "media", ...check }))]);

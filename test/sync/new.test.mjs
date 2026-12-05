@@ -210,6 +210,8 @@ test("gq new prints the provisioning sequence and runs none of it", async () => 
       "  pnpm cf:media             # gq cloudflare media",
       "  pnpm ploi:media           # gq ploi media",
       "  pnpm ploi:fonts           # gq ploi fonts",
+      "  pnpm cf:backups           # gq cloudflare backups",
+      "  pnpm ploi:backups         # gq ploi backups",
       "  pnpm cf:ci                # gq cloudflare ci",
       "  pnpm github:setup         # gq github setup",
       "  pnpm git:artifacts setup  # or, without github: origin is Artifacts",

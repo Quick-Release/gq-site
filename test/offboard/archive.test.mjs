@@ -443,7 +443,7 @@ test("a backups bucket deleted whole has everything under its backups prefix arc
   assert.equal(result.code, 0, result.stderr);
   assert.match(
     result.stdout,
-    /- Archive: r2:\/\/offboarded-clients\/fixture\/[\d-]+\/backups\/ ← the 4 database backups in r2:\/\/fixture-releases\/db\/$/mu,
+    /- Archive: r2:\/\/offboarded-clients\/fixture\/[\d-]+\/backups\/ ← the 3 database backups \(4 objects in all\) in r2:\/\/fixture-releases\/db\/$/mu,
   );
   const archived = state.buckets["offboarded-clients"];
   const prefix = `fixture/${today()}/backups/`;

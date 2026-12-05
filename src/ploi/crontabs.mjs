@@ -10,6 +10,10 @@
 //   so nothing else runs WordPress's scheduled events: scheduled posts,
 //   core's cleanups and update checks, and plugins' events (WooCommerce's
 //   Action Scheduler among them).
+// - The database backup crontab (gq-platform ADR 0017): once a day, the
+//   managed deploy/ploi/db-backup.sh, every Site's, which `gq ploi backups`
+//   adds. Its time is fixed per Site (`backupFrequency`), so the Sites of one
+//   server don't all dump at once.
 //
 // `gq site check` reports each, and `gq offboard` deletes and restores both.
 
@@ -61,6 +65,35 @@ export function wpCronCrontab(site) {
     site,
     `flock -n /home/${site.systemUser}/.gq-wp-cron-${site.domain}.lock ${WP_CRON_COMMAND}`,
   );
+}
+
+/**
+ * The daily time of a Site's database backup, as a crontab frequency: a minute
+ * and an hour between 01:00 and 04:59 (server time) derived from `domain`, so
+ * the same Site always gets the same time and Sites on one server spread out.
+ */
+export function backupFrequency(domain) {
+  let hash = 0;
+  for (const character of String(domain)) hash = (hash * 31 + character.codePointAt(0)) >>> 0;
+  return `${hash % 60} ${1 + (Math.floor(hash / 60) % 4)} * * *`;
+}
+
+/**
+ * The database backup crontab for a Ploi site (gq-platform ADR 0017): the
+ * shipped deploy/ploi/db-backup.sh, once a day, under a per-site `flock` so
+ * a slow dump never overlaps the next, appending to the site's logs/.
+ */
+export function backupCrontab(site) {
+  siteNames(site);
+  const root = `/home/${site.systemUser}/${site.domain}`;
+  return {
+    user: site.systemUser,
+    frequency: backupFrequency(site.domain),
+    command:
+      `cd ${root} && PATH="/usr/local/bin:$PATH" ` +
+      `flock -n /home/${site.systemUser}/.gq-db-backup-${site.domain}.lock ` +
+      "bash deploy/ploi/db-backup.sh >> logs/db-backup.log 2>&1",
+  };
 }
 
 /** The entry of Ploi's crontab listing that runs `crontab`'s command as its user. */

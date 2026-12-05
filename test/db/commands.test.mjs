@@ -523,7 +523,7 @@ test("no gq command sends a local database to the server", async () => {
   const dbCommands = help.stdout.split("\n").filter((line) => /^\s+gq db /u.test(line));
   assert.deepEqual(
     dbCommands.map((line) => line.trim()),
-    ["gq db sync [--yes]", "gq db backup"],
+    ["gq db sync [--yes]", "gq db backup", "gq db restore-test [--backup <key>] [--image <image>]"],
   );
   assert.match(help.stdout, /Database \(live → local only\):/u);
 });

@@ -704,7 +704,7 @@ export async function commerceSiteReadiness({
     ...(await cmsCronReadiness({ ops, env, fetch })),
     ...(await storefrontReadiness({ origin: storefront, env, fetch, signIn: cms.signIn })),
     ...(await commerceConsentReadiness({ ops, env, fetch, origin: storefront, cmsOrigin })),
-    ...(await securityReadiness({ ops, env, fetch, exec, projectRoot })),
+    ...(await securityReadiness({ ops, env, fetch, exec, projectRoot, now })),
   ];
   const media = await productionMediaReadiness({ ops, env, fetch, upload, now });
   return result([...checks, ...media.checks.map((check) => ({ area: "media", ...check }))]);

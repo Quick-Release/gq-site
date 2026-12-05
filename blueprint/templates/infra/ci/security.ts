@@ -30,14 +30,20 @@ export class SecurityCheck extends CIWorkflow<CloudflareArtifacts, Bindings> {
       command: "pnpm exec gq site check --security --alert",
       // The Ploi token reads the CMS and runs its script; Composer's login
       // reaches the registries' advisories; the edge check token reads the
-      // zone; the webhook and the edge token only when bound (a step naming a
+      // zone; the backups key lists the database backups bucket; the webhook,
+      // the edge token and the backups key only when bound (a step naming a
       // secret the Worker lacks fails).
       secrets: [
         "PLOI_API_TOKEN",
         "COMPOSER_AUTH",
-        ...(["GQ_SECURITY_DISCORD_WEBHOOK_URL", "CLOUDFLARE_EDGE_CHECK_API_TOKEN"] as const).filter(
-          (name) => typeof this.env[name] === "string",
-        ),
+        ...(
+          [
+            "GQ_SECURITY_DISCORD_WEBHOOK_URL",
+            "CLOUDFLARE_EDGE_CHECK_API_TOKEN",
+            "BACKUPS_R2_ACCESS_KEY_ID",
+            "BACKUPS_R2_SECRET_ACCESS_KEY",
+          ] as const
+        ).filter((name) => typeof this.env[name] === "string"),
       ],
       // The integrity script may wait on Ploi for up to 15 minutes.
       config: { retries: { limit: 0, delay: 1_000 }, timeout: 20 * 60 * 1000 },

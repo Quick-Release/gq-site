@@ -75,6 +75,10 @@
       "template": "templates/deploy/ploi/polylang.sh"
     },
     {
+      "path": "deploy/ploi/db-backup.sh",
+      "template": "templates/deploy/ploi/db-backup.sh"
+    },
+    {
       "path": "infra/ci/Dockerfile",
       "template": "templates/infra/ci/Dockerfile"
     },
