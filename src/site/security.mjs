@@ -5,16 +5,28 @@
 //              Ploi .env: each is set, isn't the env template's `replace-me`
 //              and has at least 32 characters. Only names and lengths are
 //              reported, never a value.
+//   wp-core-checksums, wp-plugin-checksums, wp-plugins-themes, uploads-php
+//              the production CMS's integrity and malware checks
+//              (integrity.mjs, gq-platform ADR 0017).
+//   composer-audit
+//              known security advisories for apps/cms/composer.lock
+//              (advisories.mjs).
 //
 // The alert (`gq site check --alert`) posts the failed security checks to a
 // Discord webhook. Its URL is a fleet secret, GQ_SECURITY_DISCORD_WEBHOOK_URL,
 // read at use from GQ Platform `ops` (gq-platform ADR 0013's pattern): never
 // in a Site's Sigillo, the repository, argv or output. It is read only when
-// there is something to send.
+// there is something to send. The one copy outside `ops` is the Site's CI
+// Worker's, which `gq ci deploy` sets from `ops` (as it does COMPOSER_AUTH)
+// for the scheduled check (infra/ci/security.ts); gq uses it only when the
+// command doesn't run under `gq sigillo run`.
 
+import { registerSecret } from "../cli/secret-output.mjs";
 import { parseDotenv } from "../dotenv-text.mjs";
 import { createPloiServerClient } from "../ploi/server-client.mjs";
 import { PLATFORM_LOCATION, platformSecrets } from "../sigillo/platform.mjs";
+import { composerAuditReadiness } from "./advisories.mjs";
+import { integrityReadiness } from "./integrity.mjs";
 import { messageOf, notReady, ok } from "./readiness.mjs";
 
 export const SECURITY_AREA = "security";
@@ -99,6 +111,18 @@ export async function saltsReadiness({ ops, env, fetch }) {
   );
 }
 
+/**
+ * Every security check of the production Site (the Security area). `exec`
+ * and `projectRoot` run composer audit in the Site's checkout.
+ */
+export async function securityReadiness({ ops, env, fetch, exec, projectRoot }) {
+  return [
+    ...(await saltsReadiness({ ops, env, fetch })),
+    ...(await integrityReadiness({ ops, env, fetch, projectRoot })),
+    ...(await composerAuditReadiness({ projectRoot, env, exec })),
+  ];
+}
+
 // --- the alert -----------------------------------------------------------------
 
 export const SECURITY_WEBHOOK_SECRET = "GQ_SECURITY_DISCORD_WEBHOOK_URL";
@@ -159,12 +183,14 @@ export function securityAlertMessage(ops, failed) {
  * Sigillo's output). Never throws.
  */
 export async function sendSecurityAlert({ ops, failed, context, env, exec, fetch }) {
-  let url;
-  try {
-    const platform = await platformSecrets({ context, env, exec });
-    url = await platform.get(SECURITY_WEBHOOK_SECRET);
-  } catch {
-    return `${SECURITY_WEBHOOK_SECRET} couldn't be read from ${PLATFORM_LOCATION}: check your Sigillo login can read it`;
+  let url = workerWebhook(env);
+  if (!url) {
+    try {
+      const platform = await platformSecrets({ context, env, exec });
+      url = await platform.get(SECURITY_WEBHOOK_SECRET);
+    } catch {
+      return `${SECURITY_WEBHOOK_SECRET} couldn't be read from ${PLATFORM_LOCATION}: check your Sigillo login can read it`;
+    }
   }
   if (!url) return `${PLATFORM_LOCATION} has no ${SECURITY_WEBHOOK_SECRET}`;
   if (!isDiscordWebhookUrl(url)) {
@@ -183,4 +209,15 @@ export async function sendSecurityAlert({ ops, failed, context, env, exec, fetch
   }
   if (!response.ok) return `Discord answered HTTP ${response.status}`;
   return null;
+}
+
+// The CI Worker's copy, which its scheduled check's step has in its
+// environment. Under gq sigillo run (SIGILLO=1) a command reads GQ Platform
+// ops instead, so a copy in a Site's Sigillo environment is never used.
+function workerWebhook(env) {
+  if (env.SIGILLO === "1") return undefined;
+  const url = env[SECURITY_WEBHOOK_SECRET]?.trim();
+  if (!url) return undefined;
+  registerSecret(url);
+  return url;
 }

@@ -16,6 +16,12 @@ import {
   schemaQuery,
 } from "../../src/site/readiness.mjs";
 import { createFixtureSite, recordingExec, recordingFetch } from "../support/fixture-site.mjs";
+import {
+  CHECKOUT_FILES,
+  cleanIntegrity,
+  composerAudit,
+  ploiScripts,
+} from "../support/security-checks.mjs";
 
 const OPS = Object.freeze({
   schemaVersion: 1,
@@ -153,8 +159,14 @@ function world(overrides = {}) {
     nextId: 100,
     alerts: [],
     webhookStatus: 204,
+    // The integrity script's report (null: it prints none), the scripts
+    // sent, and composer audit's advisories by package.
+    integrity: cleanIntegrity(),
+    scripts: [],
+    advisories: {},
     ...overrides,
   };
+  const scripts = ploiScripts(state, { project: "fixture" });
 
   const fetch = recordingFetch(({ method, url, headers, body }) => {
     const { hostname, pathname, search } = new URL(url);
@@ -297,6 +309,8 @@ function world(overrides = {}) {
       if (method === "GET" && pathname === "/api/servers/12/crontabs") {
         return { data: state.crontabs };
       }
+      const script = scripts({ method, pathname, body });
+      if (script) return script;
     }
     if (hostname === "discord.com") {
       // The fleet's security webhook (gq site check --alert).
@@ -324,13 +338,14 @@ function world(overrides = {}) {
     }
     throw new Error(`Unexpected request: ${method} ${url}`);
   });
-  return { fetch, state };
+  const exec = recordingExec((call) => composerAudit(state)(call) ?? {});
+  return { fetch, exec, state };
 }
 
 async function check(overrides = {}, { env = SECRETS, argv = [], ops = OPS } = {}) {
-  const fixture = await createFixtureSite({ ops });
-  const { fetch, state } = world(overrides);
-  const result = await fixture.run(["site", "check", "--json", ...argv], { env, fetch });
+  const fixture = await createFixtureSite({ ops, files: CHECKOUT_FILES });
+  const { fetch, exec, state } = world(overrides);
+  const result = await fixture.run(["site", "check", "--json", ...argv], { env, fetch, exec });
   const report = JSON.parse(result.stdout);
   const byName = Object.fromEntries(report.checks.map((entry) => [entry.name, entry]));
   return { ...result, report, byName, fetch, state };
@@ -370,10 +385,10 @@ test("a provisioned, prepared and reconciled Site with independent media is read
 });
 
 test("the report never shows a secret, and the text report groups the checks", async () => {
-  const fixture = await createFixtureSite({ ops: OPS });
-  const { fetch } = world();
+  const fixture = await createFixtureSite({ ops: OPS, files: CHECKOUT_FILES });
+  const { fetch, exec } = world();
 
-  const result = await fixture.run(["site", "check"], { env: SECRETS, fetch });
+  const result = await fixture.run(["site", "check"], { env: SECRETS, fetch, exec });
 
   assert.equal(result.code, 0, result.stdout);
   for (const heading of [
@@ -401,13 +416,15 @@ for (const graphqlPath of [undefined, "/wp/graphql", "/graphql"]) {
       GQ_AUTH_AUTOMATION_CLIENT_SECRET: "access-automation-secret",
     };
     const path = graphqlPath ?? "/wp/graphql";
-    const { fetch } = world({ graphqlPath: path });
+    const { fetch, exec } = world({ graphqlPath: path });
     const fixture = await createFixtureSite({
       ops: { ...OPS, wordpress: { ...OPS.wordpress, ...(graphqlPath ? { graphqlPath } : {}) } },
+      files: CHECKOUT_FILES,
     });
     const checked = await fixture.run(["site", "check", "--json"], {
       env: { ...SECRETS, ...access },
       fetch,
+      exec,
     });
     assert.equal(checked.code, 0, checked.stderr);
     const queries = fetch.requests.filter(({ body }) => body?.includes('"query"'));
@@ -1120,10 +1137,10 @@ test("weak, placeholder or missing WordPress keys and salts fail by name and len
     ...CMS_ENV.filter((line) => !Object.hasOwn(WP_SALTS, line.split("=")[0])),
     ...Object.entries(weak).map(([name, value]) => `${name}='${value}'`),
   ].join("\n")}\n`;
-  const fixture = await createFixtureSite({ ops: OPS });
-  const { fetch } = world({ cmsEnv });
+  const fixture = await createFixtureSite({ ops: OPS, files: CHECKOUT_FILES });
+  const { fetch, exec } = world({ cmsEnv });
 
-  const json = await fixture.run(["site", "check", "--json"], { env: SECRETS, fetch });
+  const json = await fixture.run(["site", "check", "--json"], { env: SECRETS, fetch, exec });
   const salts = JSON.parse(json.stdout).checks.find(({ name }) => name === "wp-salts");
   assert.equal(json.code, 1);
   assert.equal(salts.area, "security");
@@ -1134,9 +1151,11 @@ test("weak, placeholder or missing WordPress keys and salts fail by name and len
   );
   assert.match(salts.action, /32 or more characters/u);
 
+  const again = world({ cmsEnv });
   const text = await fixture.run(["site", "check"], {
     env: SECRETS,
-    fetch: world({ cmsEnv }).fetch,
+    fetch: again.fetch,
+    exec: again.exec,
   });
   assert.match(text.stdout, /\nSecurity:\n {2}✗ wp-salts: AUTH_KEY is still/u);
   for (const value of Object.values(weak)) {
@@ -1167,12 +1186,17 @@ async function alertCheck(overrides = {}, { webhook = WEBHOOK, failing = false, 
   const fixture = await createFixtureSite({
     ops: { ...OPS, sigillo: SIGILLO },
     files: {
+      ...CHECKOUT_FILES,
       "package.json": `${JSON.stringify({ devDependencies: { sigillo: "0.13.0" } })}\n`,
       "node_modules/.bin/sigillo": "#!/bin/sh\n",
     },
   });
   const { fetch, state } = world(overrides);
-  const exec = recordingExec(({ args }) => {
+  const audit = composerAudit(state);
+  const exec = recordingExec((call) => {
+    const audited = audit(call);
+    if (audited) return audited;
+    const { args } = call;
     if (failing) return { code: 1, stderr: `denied for ${WEBHOOK}` };
     if (args[0] === "secrets" && args[1] === "get")
       return { stdout: webhook ? `${webhook}\n` : "" };
@@ -1229,7 +1253,11 @@ test("--alert sends nothing, and reads no webhook, when the security checks pass
 
   assert.equal(code, 0);
   assert.deepEqual(state.alerts, []);
-  assert.deepEqual(exec.calls, []);
+  // composer audit ran; Sigillo never did.
+  assert.deepEqual(
+    exec.calls.map(({ command }) => command),
+    ["composer"],
+  );
 });
 
 test("an alert that can't be sent is reported without the URL, and the check still fails", async () => {

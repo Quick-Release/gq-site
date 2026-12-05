@@ -10,8 +10,11 @@
 // ready, so the result can gate a script. With --alert, a production check
 // whose security checks fail also posts them to the fleet's Discord webhook
 // (security.mjs), whose URL gq reads from GQ Platform ops only then.
+// --security runs only the Security area: what the CI Worker runs every day
+// (infra/ci/security.ts) with --alert, needing only PLOI_API_TOKEN and
+// COMPOSER_AUTH. An offboarded Site has nothing to check.
 //
-//   gq site check [--url <frontend origin>] [--alert] [--json]
+//   gq site check [--url <frontend origin>] [--security] [--alert] [--json]
 //   gq site check --local [--json]
 
 import { readFile } from "node:fs/promises";
@@ -27,12 +30,23 @@ import { isCommerce } from "../manifest/variant.mjs";
 import { localMediaReadiness } from "../media/readiness.mjs";
 import { commerceCmsReadiness, commerceSiteReadiness, themeCheck } from "./commerce-readiness.mjs";
 import { cmsReadiness, notReady, ok, result, siteReadiness } from "./readiness.mjs";
-import { failedSecurityChecks, SECURITY_WEBHOOK_SECRET, sendSecurityAlert } from "./security.mjs";
+import {
+  failedSecurityChecks,
+  SECURITY_WEBHOOK_SECRET,
+  securityReadiness,
+  sendSecurityAlert,
+} from "./security.mjs";
 
 export const SITE_USAGE = [
-  "gq site check [--url <frontend origin>] [--alert] [--json]",
+  "gq site check [--url <frontend origin>] [--security] [--alert] [--json]",
   "gq site check --local [--json]",
 ];
+
+const SCOPES = {
+  production: "production",
+  security: "production, security checks only",
+  local: "local development",
+};
 
 const MARKS = { ok: "✓", "not-ready": "✗", warn: "⚠", skipped: "–" };
 
@@ -56,6 +70,10 @@ const SUMMARIES = {
     "not-ready":
       "Not ready: the resilience guarantee doesn't hold until the ✗ checks pass. Fix them in order; each says what to run.",
   },
+  security: {
+    ready: "The security checks pass.",
+    "not-ready": "A security check failed: fix the ✗ checks; each says what to do.",
+  },
   local: {
     ready:
       "The local CMS is ready for the Frontend (pnpm dev reads it live, without a publication store). That says nothing about production: run pnpm site:check.",
@@ -70,6 +88,7 @@ const COMMERCE_SUMMARIES = {
     "not-ready":
       "Not ready: the shop doesn't hold until the ✗ checks pass. Fix them in order; each says what to run.",
   },
+  security: SUMMARIES.security,
   local: {
     ready:
       "The local CMS is ready for the storefront (vp dev reads its Store API). That says nothing about production: run pnpm site:check.",
@@ -82,7 +101,7 @@ export function isSiteCommand(command) {
 }
 
 export function siteCommandOptions(command) {
-  return isSiteCommand(command) ? ["url", "local", "alert"] : undefined;
+  return isSiteCommand(command) ? ["url", "local", "alert", "security"] : undefined;
 }
 
 // Resolves to the exit code: 0 when ready, 1 when not.
@@ -96,9 +115,27 @@ export async function runSiteCommand({ argv, context, parsed, env, fetch, exec, 
   if (parsed.local && parsed.alert) {
     throw new Error("--alert reports production's security checks; --local has none.");
   }
+  if (parsed.security && (parsed.local || parsed.url)) {
+    throw new Error("--security checks the production CMS; it takes neither --local nor --url.");
+  }
   let scope = "production";
   let readiness;
-  if (parsed.local) {
+  if (parsed.security) {
+    if (context.config.offboarded) {
+      io.out(`${context.config.project} is offboarded (gq.ops.json offboarded): nothing to check.`);
+      return 0;
+    }
+    scope = "security";
+    readiness = result(
+      await securityReadiness({
+        ops: context.config,
+        env: context.env,
+        fetch,
+        exec,
+        projectRoot: context.projectRoot,
+      }),
+    );
+  } else if (parsed.local) {
     // The local CMS is https on *.ddev.site, signed by mkcert's CA.
     const relaunched = await relaunchWithLocalCa({ argv, context, env, exec });
     if (relaunched !== null) return relaunched;
@@ -110,6 +147,8 @@ export async function runSiteCommand({ argv, context, parsed, env, fetch, exec, 
       env: context.env,
       fetch,
       origin: parsed.url ? frontendOrigin(parsed, context.config, "/") : undefined,
+      exec,
+      projectRoot: context.projectRoot,
     });
   }
 
@@ -235,7 +274,7 @@ async function localCommerceCms({ home, cmsRoot, context, env, fetch, exec }) {
 }
 
 function printResult(io, scope, { status, checks }, commerce) {
-  io.out(`Site readiness (${scope === "local" ? "local development" : "production"})`);
+  io.out(`Site readiness (${SCOPES[scope]})`);
   for (const [area, label] of Object.entries(commerce ? COMMERCE_AREAS : AREAS)) {
     const inArea = checks.filter((check) => check.area === area);
     if (inArea.length === 0) continue;

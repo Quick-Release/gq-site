@@ -131,6 +131,25 @@ test("needs the GitHub secrets only for a site on GitHub", () => {
 
 // --- gq ci deploy / runs -----------------------------------------------------
 
+// Wrangler's calls among a deploy's, which also reads GQ Platform ops (Sigillo).
+const wranglerCalls = (exec) => exec.calls.filter(({ command }) => command.endsWith("wrangler"));
+const wranglerOptions = (exec) =>
+  exec.options.filter((_, index) => exec.calls[index].command.endsWith("wrangler"));
+
+const SECURITY_WEBHOOK = "https://discord.com/api/webhooks/123456789012345678/fleet-hook_0123";
+
+// Sigillo as the operator's login reads GQ Platform ops: `values` by name.
+function platformExec(values = {}, respond = () => ({})) {
+  return recordingExec((call) => {
+    if (call.command.endsWith("sigillo") && call.args[0] === "secrets") {
+      if (call.args[1] === "get")
+        return { stdout: values[call.args[2]] ? `${values[call.args[2]]}\n` : "" };
+      return { stdout: `${Object.keys(values).join("\n")}\n` };
+    }
+    return respond(call);
+  });
+}
+
 test("ci deploy deploys the Worker with its own Wrangler, then pipes its secrets over stdin", async () => {
   const fixture = await site();
   const exec = recordingExec();
@@ -140,20 +159,20 @@ test("ci deploy deploys the Worker with its own Wrangler, then pipes its secrets
   assert.equal(result.code, 0, result.stderr);
   const wrangler = fixture.path("infra/ci/node_modules/.bin/wrangler");
   assert.deepEqual(
-    exec.calls.map(({ command, args, cwd }) => [command, args.join(" "), cwd]),
+    wranglerCalls(exec).map(({ command, args, cwd }) => [command, args.join(" "), cwd]),
     [
       [wrangler, "deploy", fixture.path("infra/ci")],
       [wrangler, "secret bulk", fixture.path("infra/ci")],
     ],
   );
-  const [deploy, bulk] = exec.calls;
+  const [deploy, bulk] = wranglerCalls(exec);
   for (const call of [deploy, bulk]) {
     // Wrangler authenticates with the CI deploy token only.
     assert.equal(call.env.CLOUDFLARE_API_TOKEN, "ci-deploy");
     assert.equal(call.env.CLOUDFLARE_ACCOUNT_ID, "account-1");
     assert.equal(call.env.PATH, "/usr/bin");
   }
-  assert.equal(exec.options[0].stdio, "inherit");
+  assert.equal(wranglerOptions(exec)[0].stdio, "inherit");
   assert.deepEqual(JSON.parse(bulk.input), JSON.parse(secretsPayload(STORE)));
   assert.ok(!bulk.args.some((argument) => argument.includes("value-of-")), "never in argv");
   assert.match(result.stdout, /Deployed fixture-ci with 9 secrets\./u);
@@ -167,7 +186,7 @@ test("ci deploy deploys an Artifacts-only site's Worker without GitHub secrets",
   const result = await fixture.run(["ci", "deploy"], { env, exec });
 
   assert.equal(result.code, 0, result.stderr);
-  const secrets = JSON.parse(exec.calls[1].input);
+  const secrets = JSON.parse(wranglerCalls(exec)[1].input);
   assert.equal(secrets.GITHUB_CI_TOKEN, undefined);
   assert.equal(secrets.GITHUB_WEBHOOK_SECRET, undefined);
   assert.match(result.stdout, /Deployed fixture-ci with 7 secrets\./u);
@@ -183,10 +202,61 @@ test("ci deploy uses gq.ops.json ci.directory for the Worker", async () => {
 
   assert.equal(result.code, 0, result.stderr);
   assert.equal(
-    exec.calls[0].command,
+    wranglerCalls(exec)[0].command,
     fixture.path("apps/cloudflare-ci/node_modules/.bin/wrangler"),
   );
-  assert.equal(exec.calls[0].cwd, fixture.path("apps/cloudflare-ci"));
+  assert.equal(wranglerCalls(exec)[0].cwd, fixture.path("apps/cloudflare-ci"));
+});
+
+test("ci deploy binds the fleet's security webhook from GQ Platform ops, never printing it", async () => {
+  const fixture = await site();
+  const exec = platformExec({ GQ_SECURITY_DISCORD_WEBHOOK_URL: SECURITY_WEBHOOK });
+
+  const result = await fixture.run(["ci", "deploy"], { env: DEPLOY_ENV, exec });
+
+  assert.equal(result.code, 0, result.stderr);
+  const read = exec.calls.find(({ args }) => args[1] === "get");
+  assert.deepEqual(read.args.slice(0, 7), [
+    "secrets",
+    "get",
+    "GQ_SECURITY_DISCORD_WEBHOOK_URL",
+    "--api-url",
+    "https://secrets.example.test",
+    "--project",
+    "01M5Z0QYDH1PPN7N3C4A7KZAXJ",
+  ]);
+  const bulk = wranglerCalls(exec)[1];
+  assert.equal(JSON.parse(bulk.input).GQ_SECURITY_DISCORD_WEBHOOK_URL, SECURITY_WEBHOOK);
+  assert.ok(!exec.calls.some(({ args }) => args.includes(SECURITY_WEBHOOK)), "never in argv");
+  assert.ok(!`${result.stdout}${result.stderr}`.includes(SECURITY_WEBHOOK));
+  assert.match(result.stdout, /Deployed fixture-ci with 10 secrets\./u);
+});
+
+test("ci deploy goes on without the security webhook, saying why the daily check can't alert", async () => {
+  for (const [values, reason] of [
+    [
+      {},
+      /GQ Platform ops \(Sigillo project 01M5Z0QYDH1PPN7N3C4A7KZAXJ\) has no GQ_SECURITY_DISCORD_WEBHOOK_URL/u,
+    ],
+    [
+      { GQ_SECURITY_DISCORD_WEBHOOK_URL: "https://example.test/hook" },
+      /isn't a Discord webhook URL/u,
+    ],
+  ]) {
+    const fixture = await site();
+    const exec = platformExec(values);
+
+    const result = await fixture.run(["ci", "deploy"], { env: DEPLOY_ENV, exec });
+
+    assert.equal(result.code, 0, result.stderr);
+    assert.match(result.stderr, /the Worker's daily security check won't be able to alert: /u);
+    assert.match(result.stderr, reason);
+    assert.ok(!result.stderr.includes("example.test/hook"));
+    assert.equal(
+      JSON.parse(wranglerCalls(exec)[1].input).GQ_SECURITY_DISCORD_WEBHOOK_URL,
+      undefined,
+    );
+  }
 });
 
 test("ci deploy refuses before Wrangler runs when a secret is missing", async () => {
@@ -219,7 +289,7 @@ test("ci deploy fails when Wrangler does", async () => {
 
   assert.equal(result.code, 1);
   assert.match(result.stderr, /wrangler deploy failed/u);
-  assert.equal(exec.calls.length, 1, "the secrets are not sent after a failed deploy");
+  assert.equal(wranglerCalls(exec).length, 1, "the secrets are not sent after a failed deploy");
 });
 
 test("ci runs lists the configured Worker's CI Workflow runs", async () => {

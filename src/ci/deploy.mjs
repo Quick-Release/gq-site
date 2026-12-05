@@ -7,6 +7,10 @@
 // rotating one there, run gq ci deploy again. COMPOSER_AUTH also carries the
 // Site's own Composer logins (gq.ops.json composer.logins), which
 // `gq sigillo run staging` adds from staging; the deploy refuses without one.
+// The fleet's security webhook, GQ_SECURITY_DISCORD_WEBHOOK_URL, is read here
+// from GQ Platform `ops` with the operator's login and bound too, so the
+// Worker's daily security check (infra/ci/security.ts) can alert; without it
+// the deploy goes on and says so (gq-platform ADR 0017).
 //
 //   gq ci deploy
 //   gq ci runs      # recent CI Workflow runs (wrangler workflows instances list)
@@ -19,7 +23,13 @@ import { join } from "node:path";
 import { cmsAccessHeaders } from "../cms/access.mjs";
 import { isCommerce } from "../manifest/variant.mjs";
 import { composerLoginsProblem } from "../sigillo/composer-logins.mjs";
-import { REGISTRY_PROBLEM_VARIABLE, REGISTRY_SECRETS } from "../sigillo/registry-credentials.mjs";
+import { PLATFORM_NAME } from "../sigillo/platform.mjs";
+import {
+  readPlatformValues,
+  REGISTRY_PROBLEM_VARIABLE,
+  REGISTRY_SECRETS,
+} from "../sigillo/registry-credentials.mjs";
+import { isDiscordWebhookUrl, SECURITY_WEBHOOK_SECRET } from "../site/security.mjs";
 
 export const DEFAULT_CI_DIRECTORY = "infra/ci";
 
@@ -186,17 +196,43 @@ export async function runCiDeploy({ context, env, exec, io }) {
   });
   const logins = composerLoginsProblem(context.config, context.env.COMPOSER_AUTH, "CI's release");
   if (logins) throw new Error(logins);
+  const webhook = await securityWebhook({ context, env, exec });
+  if (webhook.problem) {
+    io.err(
+      `gq: the Worker's daily security check won't be able to alert: ${webhook.problem}. ` +
+        "Deploying without it; run pnpm ci:deploy again once it can be read.",
+    );
+  }
+  const secrets = webhook.url
+    ? JSON.stringify({ ...JSON.parse(payload), [SECURITY_WEBHOOK_SECRET]: webhook.url })
+    : payload;
   await wrangler(exec, target, ["deploy"], { stdio: "inherit" });
   await wrangler(exec, target, ["secret", "bulk"], {
-    input: payload,
+    input: secrets,
     stdout: io.stdout,
     stderr: io.stderr,
   });
   if (context.config.github?.repository && usesGithubApp(context.env)) {
     await retireGithubToken(exec, target, io);
   }
-  io.out(`Deployed ${target.worker} with ${Object.keys(JSON.parse(payload)).length} secrets.`);
+  io.out(`Deployed ${target.worker} with ${Object.keys(JSON.parse(secrets)).length} secrets.`);
   return 0;
+}
+
+// The fleet's security webhook from GQ Platform ops: { url } or { problem }
+// (names only, never the value).
+async function securityWebhook({ context, env, exec }) {
+  const { values, problem } = await readPlatformValues({ context, env, exec }, [
+    SECURITY_WEBHOOK_SECRET,
+  ]);
+  const url = values[SECURITY_WEBHOOK_SECRET];
+  if (!url) return { problem };
+  if (!isDiscordWebhookUrl(url)) {
+    return {
+      problem: `${SECURITY_WEBHOOK_SECRET} in ${PLATFORM_NAME} isn't a Discord webhook URL (value not shown)`,
+    };
+  }
+  return { url };
 }
 
 // A Worker moved to the App keeps the GITHUB_CI_TOKEN an earlier deploy set
