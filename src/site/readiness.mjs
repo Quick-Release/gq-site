@@ -33,14 +33,16 @@
 //   media     `gq media check --upload`: an upload through the CMS lands on
 //             the media host and is served without it.
 //   security  the production CMS's WordPress keys and salts are set and long
-//             enough (names and lengths only), its database user has no more
-//             than WordPress needs (privileges only), and its hostname is
-//             proxied through Cloudflare with a rate limit on sign-in
-//             (src/site/security.mjs).
+//             enough (names and lengths only); its core and WordPress.org
+//             plugins match their checksums, its plugins and themes are
+//             composer.lock's, its uploads hold no PHP and its database user
+//             has no more than WordPress needs (one read-only Ploi script);
+//             composer audit finds no advisory for the Site's
+//             apps/cms/composer.lock; and its hostname is proxied through
+//             Cloudflare with a rate limit on sign-in (src/site/security.mjs).
 //
 // Every check is read-only except the media upload probe, which deletes what
-// it uploads (the grants check runs a Ploi one-off script that only reads
-// them). Results never carry a secret's value or content. A check is
+// it uploads (the security checks' Ploi one-off script only reads). Results never carry a secret's value or content. A check is
 // { area, name, status, detail, action? } with media's statuses: ok,
 // not-ready, warn, skipped. The Site is "ready" only when nothing is
 // not-ready.
@@ -879,7 +881,16 @@ export async function cmsCronReadiness({ ops, env, fetch }) {
  * Frontend's (a URL; default https://<domains.frontend>). `upload` runs the
  * media upload probe, which readiness requires.
  */
-export async function siteReadiness({ ops, env, fetch, origin, upload = true, now = Date.now }) {
+export async function siteReadiness({
+  ops,
+  env,
+  fetch,
+  origin,
+  upload = true,
+  now = Date.now,
+  exec,
+  projectRoot,
+}) {
   const missing = [
     !ops.project && "project",
     !ops.domains?.admin && "domains.admin",
@@ -919,7 +930,7 @@ export async function siteReadiness({ ops, env, fetch, origin, upload = true, no
     ...(await cmsDeliveryReadiness({ ops, env, fetch })),
     ...(await consentReadiness({ ops, env, fetch, origin: frontend, languages })),
     ...(await siteFormsReadiness({ ops, env, fetch })),
-    ...(await securityReadiness({ ops, env, fetch })),
+    ...(await securityReadiness({ ops, env, fetch, exec, projectRoot })),
   ];
   const media = await productionMediaReadiness({ ops, env, fetch, upload, now });
   return result([...checks, ...media.checks.map((check) => ({ area: "media", ...check }))]);

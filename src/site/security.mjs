@@ -5,14 +5,19 @@
 //                     from its Ploi .env: each is set, isn't the env
 //                     template's `replace-me` and has at least 32 characters.
 //                     Only names and lengths are reported, never a value.
+//   wp-core-checksums, wp-plugin-checksums, wp-plugins-themes, uploads-php
+//                     the production CMS's integrity and malware checks
+//                     (integrity.mjs, gq-platform ADR 0017).
 //   db-grants         what the CMS's database user may do, as MySQL/MariaDB
-//                     tells it (SHOW GRANTS FOR CURRENT_USER(), through a
-//                     Ploi one-off script that only reads them): a global
-//                     privilege, one on another database or WITH GRANT OPTION
-//                     fails; more than WordPress needs on its own database
-//                     (Ploi's ALL PRIVILEGES) warns. The script strips each
-//                     grant to its privileges and target on the server, so
-//                     no user, host or password hash leaves it.
+//                     tells it (SHOW GRANTS FOR CURRENT_USER(), in the same
+//                     read-only Ploi one-off script as the integrity checks):
+//                     a global privilege, one on another database or WITH
+//                     GRANT OPTION fails; more than WordPress needs on its own
+//                     database (Ploi's ALL PRIVILEGES) warns. The script
+//                     strips each grant to its privileges and target on the
+//                     server, so no user, host or password hash leaves it.
+//   composer-audit    known security advisories for apps/cms/composer.lock
+//                     (advisories.mjs).
 //   cms-proxied       domains.admin's DNS records in cloudflare.zoneId are
 //                     proxied through Cloudflare (orange-cloud), so its
 //                     origin is hidden and the zone's rules apply.
@@ -20,17 +25,21 @@
 //                     wp-login.php (gq cloudflare cms-edge adds one, which
 //                     also covers xmlrpc.php).
 //
-// The Cloudflare checks read with CLOUDFLARE_EDGE_CHECK_API_TOKEN (Zone, DNS
-// and WAF read on the zone only), which gq cloudflare cms-edge stores in
-// Sigillo staging.
+// The Ploi site's .env is read once (salts, and DB_NAME for the grants), and
+// one Ploi script reports integrity and grants. The Cloudflare checks read
+// with CLOUDFLARE_EDGE_CHECK_API_TOKEN (Zone, DNS and WAF read on the zone
+// only), which gq cloudflare cms-edge stores in Sigillo staging.
 //
 // The alert (`gq site check --alert`) posts the failed security checks to a
 // Discord webhook. Its URL is a fleet secret, GQ_SECURITY_DISCORD_WEBHOOK_URL,
 // read at use from GQ Platform `ops` (gq-platform ADR 0013's pattern): never
 // in a Site's Sigillo, the repository, argv or output. It is read only when
-// there is something to send.
+// there is something to send. The one copy outside `ops` is the Site's CI
+// Worker's, which `gq ci deploy` sets from `ops` (as it does COMPOSER_AUTH)
+// for the scheduled check (infra/ci/security.ts); gq uses it only when the
+// command doesn't run under `gq sigillo run`.
 
-import { CMS_PATH } from "../cms/local.mjs";
+import { registerSecret } from "../cli/secret-output.mjs";
 import {
   EDGE_CHECK_SECRET,
   hostRecords,
@@ -38,10 +47,12 @@ import {
   RATE_LIMIT_PHASE,
 } from "../cloudflare/cms-edge.mjs";
 import { createCloudflareZoneClient } from "../cloudflare/account-client.mjs";
-import { runServerScript, shellQuote, sitePath } from "../db/sync.mjs";
+import { shellQuote } from "../db/sync.mjs";
 import { parseDotenv } from "../dotenv-text.mjs";
 import { createPloiServerClient } from "../ploi/server-client.mjs";
 import { PLATFORM_LOCATION, platformSecrets } from "../sigillo/platform.mjs";
+import { composerAuditReadiness } from "./advisories.mjs";
+import { runIntegrity } from "./integrity.mjs";
 import { messageOf, notReady, ok, warn } from "./readiness.mjs";
 
 export const SECURITY_AREA = "security";
@@ -68,21 +79,28 @@ const THROUGH_SIGILLO = "run this through gq sigillo run staging (pnpm site:chec
 const inArea = (check) => ({ area: SECURITY_AREA, ...check });
 
 /**
- * Every security check of the production Site `ops` describes. The CMS's
- * .env is read once, for the salts and the database's name.
+ * Every security check of the production Site `ops` describes (the Security
+ * area). The CMS's .env is read once, for the salts and the database's name;
+ * one Ploi script reports the CMS's integrity and its database user's grants.
+ * `exec` and `projectRoot` run composer audit in the Site's checkout.
  */
-export async function securityReadiness({ ops, env, fetch, pollMs }) {
+export async function securityReadiness({ ops, env, fetch, exec, projectRoot, pollMs }) {
   const cmsEnv = await readCmsEnv({ ops, env, fetch });
+  const integrity = await runIntegrity({
+    ops,
+    env,
+    fetch,
+    projectRoot,
+    append: grantsSection(),
+    pollMs,
+  });
   return [
-    saltsCheck(cmsEnv),
-    await grantsCheck({ ops, env, fetch, cmsEnv, pollMs }),
-    ...(await edgeChecks({ ops, env, fetch })),
-  ].map(inArea);
-}
-
-/** The production CMS's keys and salts alone, from its Ploi .env. Read-only. */
-export async function saltsReadiness({ ops, env, fetch }) {
-  return [inArea(saltsCheck(await readCmsEnv({ ops, env, fetch })))];
+    inArea(saltsCheck(cmsEnv)),
+    ...integrity.checks,
+    inArea(grantsCheck({ cmsEnv, output: integrity.output })),
+    ...(await composerAuditReadiness({ projectRoot, env, exec })),
+    ...(await edgeChecks({ ops, env, fetch })).map(inArea),
+  ];
 }
 
 // The Ploi site's .env as { text }, or why it can't be read as
@@ -198,15 +216,18 @@ const STRIP_GRANTS = [
   "s/^.*$/UNKNOWN/",
 ];
 
-/** The one-off script that lists the CMS database user's grants, stripped. */
-export function grantsScript(path) {
+/**
+ * The integrity script's last part: the CMS database user's grants, stripped,
+ * between markers, or `<marker>=failed` when WP-CLI couldn't list them. It
+ * runs in the CMS's directory, where the integrity script has gone.
+ */
+export function grantsSection() {
   const sed = STRIP_GRANTS.map((expression) => `-e ${shellQuote(expression)}`).join(" ");
-  return `set -euo pipefail
-cd ${shellQuote(`${path}/${CMS_PATH}`)}
-grants="$(wp db query 'SHOW GRANTS FOR CURRENT_USER()' --skip-column-names | sed -E ${sed})"
-echo "${GRANTS_MARKER}=begin"
-printf '%s\\n' "$grants"
-echo "${GRANTS_MARKER}=end"
+  return `if GQ_GRANTS="$(wp db query 'SHOW GRANTS FOR CURRENT_USER()' --skip-column-names 2>/dev/null | sed -E ${sed})"; then
+  echo "${GRANTS_MARKER}=begin"; printf '%s\\n' "$GQ_GRANTS"; echo "${GRANTS_MARKER}=end"
+else
+  echo "${GRANTS_MARKER}=failed"
+fi
 `;
 }
 
@@ -291,33 +312,27 @@ export function grantProblems(lines, database) {
   return { fail, warn: warnings, own: [...own] };
 }
 
-async function grantsCheck({ ops, env, fetch, cmsEnv, pollMs = 3000 }) {
+function grantsCheck({ cmsEnv, output }) {
   const name = "db-grants";
   if (cmsEnv.problem) return notReady(name, ...cmsEnv.problem);
   const database = parseDotenv(cmsEnv.text).DB_NAME?.trim();
   if (!database) {
     return notReady(name, "the CMS's .env has no DB_NAME", "run pnpm ploi:provision");
   }
-  let lines;
-  try {
-    const client = ploiClient(ops, env, fetch);
-    const host = await cmsHost(client, ops);
-    const execution = await runServerScript(client, grantsScript(host.path), {
-      user: host.user,
-      what: "the grants script",
-      pollMs,
-      timeoutMs: 180_000,
-    });
-    lines = execution.exit_code === 0 ? grantLines(execution.output) : null;
-    if (!lines) {
-      return notReady(
-        name,
-        `the grants script on the CMS's server failed (exit ${execution.exit_code}), so the database user's privileges are unknown`,
-        "check that wp-cli reaches the database on the server, then retry",
-      );
-    }
-  } catch (error) {
-    return notReady(name, `couldn't list the database user's grants: ${messageOf(error)}`, "retry");
+  if (output === null) {
+    return notReady(
+      name,
+      "the server script didn't run (see cms-integrity), so the database user's privileges are unknown",
+      "retry",
+    );
+  }
+  const lines = grantLines(output);
+  if (!lines) {
+    return notReady(
+      name,
+      "WP-CLI on the CMS's server couldn't list the database user's grants, so its privileges are unknown",
+      "check that wp-cli reaches the database on the server, then retry",
+    );
   }
   const problems = grantProblems(lines, database);
   const narrow =
@@ -337,27 +352,6 @@ async function grantsCheck({ ops, env, fetch, cmsEnv, pollMs = 3000 }) {
     name,
     `the CMS's database user has ${problems.own.join(", ") || "no privileges"} on ${database} only, nothing global`,
   );
-}
-
-// The CMS's system user and site path: gq.ops.json, else its Ploi site.
-async function cmsHost(client, ops) {
-  const domain = ops.domains.admin;
-  if (ops.ploi.systemUser) {
-    return {
-      user: ops.ploi.systemUser,
-      path: sitePath({
-        systemUser: ops.ploi.systemUser,
-        domain,
-        projectRoot: ops.ploi.projectRoot,
-      }),
-    };
-  }
-  const site = (await client.request("GET", `/sites/${ops.ploi.siteId}`))?.data ?? {};
-  if (!site.system_user) throw new Error(`Ploi site ${ops.ploi.siteId} names no system user`);
-  return {
-    user: site.system_user,
-    path: sitePath({ systemUser: site.system_user, domain, projectRoot: site.project_root ?? "/" }),
-  };
 }
 
 // --- the CMS's edge (Cloudflare) -------------------------------------------------
@@ -509,12 +503,14 @@ export function securityAlertMessage(ops, failed) {
  * Sigillo's output). Never throws.
  */
 export async function sendSecurityAlert({ ops, failed, context, env, exec, fetch }) {
-  let url;
-  try {
-    const platform = await platformSecrets({ context, env, exec });
-    url = await platform.get(SECURITY_WEBHOOK_SECRET);
-  } catch {
-    return `${SECURITY_WEBHOOK_SECRET} couldn't be read from ${PLATFORM_LOCATION}: check your Sigillo login can read it`;
+  let url = workerWebhook(env);
+  if (!url) {
+    try {
+      const platform = await platformSecrets({ context, env, exec });
+      url = await platform.get(SECURITY_WEBHOOK_SECRET);
+    } catch {
+      return `${SECURITY_WEBHOOK_SECRET} couldn't be read from ${PLATFORM_LOCATION}: check your Sigillo login can read it`;
+    }
   }
   if (!url) return `${PLATFORM_LOCATION} has no ${SECURITY_WEBHOOK_SECRET}`;
   if (!isDiscordWebhookUrl(url)) {
@@ -533,4 +529,15 @@ export async function sendSecurityAlert({ ops, failed, context, env, exec, fetch
   }
   if (!response.ok) return `Discord answered HTTP ${response.status}`;
   return null;
+}
+
+// The CI Worker's copy, which its scheduled check's step has in its
+// environment. Under gq sigillo run (SIGILLO=1) a command reads GQ Platform
+// ops instead, so a copy in a Site's Sigillo environment is never used.
+function workerWebhook(env) {
+  if (env.SIGILLO === "1") return undefined;
+  const url = env[SECURITY_WEBHOOK_SECRET]?.trim();
+  if (!url) return undefined;
+  registerSecret(url);
+  return url;
 }

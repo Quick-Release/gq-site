@@ -5,6 +5,40 @@ All notable changes to `@getquick/site` are recorded here. Versions follow
 
 ## Unreleased
 
+- **Every Site's CI Worker runs the security checks once a day** (gq-platform
+  ADR 0017). A cron in `infra/ci/wrangler.jsonc`, at a UTC minute between
+  03:00 and 04:59 that the project's name picks, starts a new
+  `SecurityCheck` Workflow (`infra/ci/security.ts`, Workflow
+  `<ci.worker>-security`) on the default branch's latest commit in
+  Artifacts: CI's install step, then `gq site check --security --alert`.
+  Failures go to the fleet's Discord channel and fail the run, which is
+  never retried. `gq ci deploy` reads `GQ_SECURITY_DISCORD_WEBHOOK_URL` from
+  GQ Platform `ops` with the operator's login and binds it as a Worker
+  secret, like `COMPOSER_AUTH`; without it the deploy goes on and says why.
+  Existing Sites: bump `@getquick/site`, run `gq sync`, then `pnpm ci:deploy`
+  as an operator who can read GQ Platform `ops`. See
+  [Scheduled security check](docs/guides/provisioning.md#scheduled-security-check).
+- **`gq site check --security`** runs only the Security area, with just
+  `PLOI_API_TOKEN` and `COMPOSER_AUTH`. With `--alert` outside
+  `gq sigillo run`, the webhook comes from the command's environment (the CI
+  Worker's); under `gq sigillo run` it is still read from GQ Platform `ops`
+  only.
+- **Integrity and malware checks** join `gq site check`'s Security area, on
+  content and commerce Sites, from one read-only Ploi script run as the CMS's
+  system user: `wp-core-checksums` (`wp core verify-checksums`, leaving out
+  the files the deploy deletes), `wp-plugin-checksums`
+  (`wp plugin verify-checksums --all`, leaving out the plugins the Site
+  patches), `wp-plugins-themes` (what is in `web/app/plugins`, `themes` and
+  `mu-plugins` is the deployed `composer.lock`'s, at its versions, or the
+  Site's own) and `uploads-php` (no PHP file in `web/app/uploads`).
+- **`composer-audit`** joins the Security area: `composer audit --locked
+--no-dev` on the Site's `apps/cms/composer.lock` fails on a known security
+  advisory, naming the package, CVE and severity, and the update to run.
+  Packagist's advisories cover PHP libraries; WordPress plugins and themes
+  from `repo.wp-packages.org` have no advisory feed yet.
+- `pnpm site:check` now also needs Composer on the machine and the Site's
+  `apps/cms/composer.lock` for `composer-audit`, and the Ploi server's PHP and
+  WP-CLI for the integrity script.
 - **`gq cloudflare cms-edge`** puts the CMS behind Cloudflare's edge
   (gq-platform ADR 0017): it proxies (orange-clouds) the `domains.admin`
   records in `cloudflare.zoneId`, refusing while the zone's SSL/TLS mode is
@@ -21,10 +55,15 @@ All notable changes to `@getquick/site` are recorded here. Versions follow
   while no enabled rate-limiting rule in the zone limits `wp-login.php`.
   Both fail without `CLOUDFLARE_EDGE_CHECK_API_TOKEN` or `cloudflare.zoneId`,
   and only warn for a CMS hostname outside `cloudflare.zoneName`, where
-  gq-config's failed-login throttling is the only limit.
+  gq-config's failed-login throttling is the only limit. `--security` and
+  the daily check run them too: `gq ci deploy` binds the edge token to the
+  CI Worker when Sigillo staging has it. Proxied, the CMS sees Cloudflare's
+  addresses; gq-config's throttling reads `CF-Connecting-IP` from
+  Cloudflare's edge ranges itself, and restoring the real IP on the server
+  stays recommended for logs.
 - **`gq site check` checks the CMS database user's grants** (`db-grants`).
-  A Ploi one-off script, run as the site's system user, lists
-  `SHOW GRANTS FOR CURRENT_USER()` and strips each grant to its privileges
+  The integrity checks' Ploi script also lists
+  `SHOW GRANTS FOR CURRENT_USER()`, stripping each grant to its privileges
   and target on the server: no user, host, password or hash is read or
   shown. A global privilege (`SUPER`, `FILE`, …), one on another database,
   `PROXY` or `WITH GRANT OPTION` fails readiness; more than WordPress needs
@@ -36,9 +75,10 @@ All notable changes to `@getquick/site` are recorded here. Versions follow
   `WP_DEFAULT_THEME`, so WordPress installs with it active and falls back to
   it. Nothing used the core theme: the deploy activates and requires
   `getquick-theme`, and readiness requires it (or its child) active.
-- Existing Sites: bump `@getquick/site`; with the token-manager token, run
-  `gq sigillo run operations -- gq cloudflare cms-edge` (try `--dry-run`
-  first; set the zone's SSL/TLS mode to Full (strict) before), then
+- Existing Sites (edge, grants, theme): bump `@getquick/site`; with the
+  token-manager token, run `gq sigillo run operations -- gq cloudflare cms-edge`
+  (try `--dry-run` first; set the zone's SSL/TLS mode to Full (strict)
+  before), then `pnpm ci:deploy` so the Worker gets the edge token, and
   `pnpm site:check`. Narrow the database user's grants if `db-grants` warns.
   Dropping `twentytwentyfive` and setting `WP_DEFAULT_THEME` is optional,
   by hand: see [Generate and sync a site](docs/guides/sites.md).

@@ -1,12 +1,10 @@
-// What gq site check's security area reaches beyond the CMS's .env, for the
-// readiness worlds: the Ploi one-off script that lists the database user's
-// grants (answered at once, already stripped as the script's sed leaves
-// them), and the Cloudflare zone's DNS records and rate-limiting entrypoint,
-// read with the edge check token.
+// What gq site check's security area reaches beyond the CMS's .env and the
+// integrity script (security-checks.mjs, whose answer also carries
+// `state.grants`), for the readiness worlds: the Cloudflare zone's DNS
+// records and rate-limiting entrypoint, read with the edge check token.
 import assert from "node:assert/strict";
 
 import { loginRule } from "../../src/cloudflare/cms-edge.mjs";
-import { GRANTS_MARKER } from "../../src/site/security.mjs";
 
 export const EDGE_CHECK_TOKEN = "edge-check-token-value";
 
@@ -27,7 +25,6 @@ export function securityState({ host, database }) {
   return {
     grants: narrowGrants(database),
     grantsExit: 0,
-    scripts: [],
     dnsRecords: [
       {
         id: "record-1",
@@ -43,25 +40,10 @@ export function securityState({ host, database }) {
 
 /**
  * The answer to a security request, or undefined when `request` isn't one.
- * `server` and `zone` are the fixture's Ploi server and Cloudflare zone IDs.
+ * `zone` is the fixture's Cloudflare zone ID.
  */
-export function securityResponse(state, { method, url, headers, body }, { server, zone }) {
+export function securityResponse(state, { method, url, headers }, { zone }) {
   const { hostname, pathname } = new URL(url);
-  if (hostname === "ploi.io" && pathname === `/api/servers/${server}/scripts/run`) {
-    assert.equal(method, "POST");
-    const script = JSON.parse(body);
-    state.scripts.push(script);
-    return { data: { id: 7 } };
-  }
-  if (hostname === "ploi.io" && pathname === `/api/servers/${server}/scripts/run/7`) {
-    return {
-      data: {
-        status: "finished",
-        exit_code: state.grantsExit,
-        output: `${GRANTS_MARKER}=begin\n${state.grants.join("\n")}\n${GRANTS_MARKER}=end\n`,
-      },
-    };
-  }
   if (hostname !== "api.cloudflare.com") return undefined;
   assert.equal(headers.Authorization, `Bearer ${EDGE_CHECK_TOKEN}`);
   if (method === "GET" && pathname === `/client/v4/zones/${zone}/dns_records`) {

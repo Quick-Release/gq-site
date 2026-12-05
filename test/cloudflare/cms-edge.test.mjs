@@ -200,6 +200,13 @@ test("cloudflare cms-edge proxies the CMS hostname, adds the sign-in rule and st
   assert.equal(secrets.CLOUDFLARE_EDGE_CHECK_API_TOKEN, check.value);
   assert.doesNotMatch(result.stdout, new RegExp(check.value, "u"));
   assert.match(result.stdout, /admin\.example\.test proxied \(A\); sign-in rate limit created/u);
+  // The reminder about visitors' addresses: gq-config's throttling needs
+  // nothing, real IP on the server is for logs.
+  assert.match(
+    result.stdout,
+    /gq-config's failed-login throttling trusts Cloudflare's published ranges/u,
+  );
+  assert.match(result.stdout, /Recommended for logs .*real_ip_header CF-Connecting-IP/u);
 });
 
 test("cloudflare cms-edge gives a paid zone longer limits, beside the zone's other rules", async () => {

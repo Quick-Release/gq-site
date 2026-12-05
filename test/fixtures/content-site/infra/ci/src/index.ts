@@ -5,14 +5,19 @@
 //   GET  /health          health check
 //   POST /github/webhook  GitHub push webhook → mirror Workflow (mirror.ts),
 //                         for a site on GitHub only
+//
+// Its daily cron (wrangler.jsonc) starts the scheduled security check
+// (security.ts).
 import { CiSandbox } from "@cloudflare/ci/worker";
 
 import type { Bindings } from "../env";
 import { parsePushEvent, verifySignature } from "../github.ts";
+import { startSecurityCheck } from "../security";
 
 export { CiSandbox };
 export { CI } from "../cloudflare.ci";
 export { Mirror } from "../mirror";
+export { SecurityCheck } from "../security";
 
 async function githubWebhook(request: Request, env: Bindings): Promise<Response> {
   const body = await request.text();
@@ -49,5 +54,8 @@ export default {
       return githubWebhook(request, env);
     }
     return new Response("Not found", { status: 404 });
+  },
+  async scheduled(controller: ScheduledController, env: Bindings, ctx: ExecutionContext) {
+    ctx.waitUntil(startSecurityCheck(env, controller.scheduledTime));
   },
 } satisfies ExportedHandler<Bindings>;

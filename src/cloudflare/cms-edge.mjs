@@ -68,6 +68,13 @@ const LIMITS = {
 
 const RECORD_TYPES = new Set(["A", "AAAA", "CNAME"]);
 
+// What proxying changes for the CMS's view of its visitors.
+export const PROXIED_IP_NOTE = [
+  "Proxied, the CMS's REMOTE_ADDR is a Cloudflare edge address.",
+  "gq-config's failed-login throttling trusts Cloudflare's published ranges and reads CF-Connecting-IP itself: nothing to do for it.",
+  "Recommended for logs and other plugins: restore the visitor's address on the server (nginx real_ip with Cloudflare's ranges, real_ip_header CF-Connecting-IP).",
+].join("\n");
+
 /** The rule for a zone on `plan` (Cloudflare's `plan.legacy_id`). */
 export function loginRule(plan) {
   return {
@@ -268,6 +275,9 @@ export async function runCmsEdge({ context, parsed, env, fetch, exec, io, intera
     step.error("Failed");
     throw error;
   }
-  ui.outro("Next: pnpm site:check (its cms-proxied and login-rate-limit checks)");
+  ui.note(PROXIED_IP_NOTE, "Visitors' addresses");
+  ui.outro(
+    "Next: pnpm ci:deploy (the daily security check reads the zone with the new token), then pnpm site:check",
+  );
   return 0;
 }

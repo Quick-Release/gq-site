@@ -11,7 +11,7 @@ import { loginRule, loginRuleIn } from "../../src/cloudflare/cms-edge.mjs";
 import {
   grantLines,
   grantProblems,
-  grantsScript,
+  grantsSection,
   isDiscordWebhookUrl,
   parseGrant,
   saltProblems,
@@ -94,13 +94,11 @@ test("the alert names the Site and each failed check, pings nobody and fits Disc
 // What the grants script's sed leaves of each line SHOW GRANTS prints, run
 // here with bash and sed as on the server (wp db query stood in for by printf).
 function stripOnServer(lines) {
-  const script = grantsScript("/home/fixture/admin.example.test").replace(
-    /wp db query '[^']*' --skip-column-names/u,
+  const script = grantsSection().replace(
+    /wp db query '[^']*' --skip-column-names 2>\/dev\/null/u,
     `printf '%s\\n' ${lines.map((line) => `'${line.replaceAll("'", "'\\''")}'`).join(" ")}`,
   );
-  const result = spawnSync("bash", ["-c", script.replace(/^cd .*$/mu, "true")], {
-    encoding: "utf8",
-  });
+  const result = spawnSync("bash", ["-c", `set -uo pipefail\n${script}`], { encoding: "utf8" });
   assert.equal(result.status, 0, result.stderr);
   return { output: result.stdout, lines: grantLines(result.stdout) };
 }
@@ -131,11 +129,17 @@ test("the server strips every grant to its privileges and target: no user, host 
   }
 });
 
-test("the grants script only reads: it runs SHOW GRANTS and nothing that writes", () => {
-  const script = grantsScript("/home/fixture/admin.example.test");
-  assert.match(script, /^cd '\/home\/fixture\/admin\.example\.test\/apps\/cms'$/mu);
+test("the grants part only reads: it runs SHOW GRANTS and nothing that writes", () => {
+  const script = grantsSection();
   assert.match(script, /wp db query 'SHOW GRANTS FOR CURRENT_USER\(\)'/u);
   assert.doesNotMatch(script, /\b(?:REVOKE|INSERT INTO|UPDATE |DELETE FROM|DROP|FLUSH|mysql)\b/u);
+});
+
+test("grants WP-CLI can't list are reported as failed, never as an empty list", () => {
+  const script = grantsSection().replace(/wp db query '[^']*' --skip-column-names/u, "false");
+  const result = spawnSync("bash", ["-c", `set -uo pipefail\n${script}`], { encoding: "utf8" });
+  assert.equal(result.stdout, "GQ_DB_GRANTS=failed\n");
+  assert.equal(grantLines(result.stdout), null);
 });
 
 test("grants of WordPress's privileges on its own database have no problem", () => {

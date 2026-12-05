@@ -225,7 +225,7 @@ CMS Cover-video capture.
 
 | Fixture                                                    | Origin                                                                                                                 | Used by                                                                                                                                             |
 | ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `content-site/`                                            | The expected eighteen CI Worker, Frontend deploy, consent and release-step files for `manifests/content-site.v1.json`. | [`sync/deploy-files.test.mjs`](../sync/deploy-files.test.mjs) compares rendered files and lock hashes with this baseline.                           |
+| `content-site/`                                            | The expected nineteen CI Worker, Frontend deploy, consent and release-step files for `manifests/content-site.v1.json`. | [`sync/deploy-files.test.mjs`](../sync/deploy-files.test.mjs) compares rendered files and lock hashes with this baseline.                           |
 | `manifests/content-site.v0.json`, `manifests/ekis.v0.json` | Unversioned `gq.ops.json` inputs: a fictional content site's and Ekis's.                                               | [`manifest/schema-and-migrations.test.mjs`](../manifest/schema-and-migrations.test.mjs) checks migration, dropped legacy keys and command refusals. |
 | `manifests/content-site.shop-devtools.config.mjs`          | The content site's legacy release configuration, in the `@getquick/site` 0.8.0 format.                                 | The same migration suite checks folding site additions into the manifest while preserving release, verify and doctor behavior.                      |
 | `manifests/content-site.v1.json`                           | The populated schema-v1 generation input, including plugins and site-specific release additions.                       | The deploy-file suite renders the content site's wiring from its manifest values.                                                                   |
@@ -337,6 +337,17 @@ resolve it. No binding, secret or resource changes.
 `sync/deploy-files.test.mjs` runs the refusal; `sync/graphql-path.test.mjs`
 evaluates the rendered infra against a stand-in of the package. Written by
 hand and reviewed against the templates, not regenerated.
+
+The scheduled security check (gq-platform ADR 0017) adds the content
+site's `infra/ci/security.ts` baseline and updates `infra/ci/wrangler.jsonc`,
+`infra/ci/src/index.ts`, `infra/ci/cloudflare.ci.ts`, `infra/ci/env.ts` and
+`infra/ci/tsconfig.json` alongside their sources: a daily cron
+(`14 4 * * *`, the minute `larkspur` picks) starts the `SecurityCheck`
+Workflow, which reuses CI's install step (now exported as `install`) and
+runs `gq site check --security --alert` with `PLOI_API_TOKEN`,
+`COMPOSER_AUTH` and, when bound, `GQ_SECURITY_DISCORD_WEBHOOK_URL`.
+`site/security-schedule.test.mjs` runs the command as the Workflow does.
+Written by hand and reviewed against the templates, not regenerated.
 
 `workspace/pnpm-workspace.0.40.0.yaml` is the content Astro Site's
 `pnpm-workspace.yaml` exactly as `@getquick/site` 0.40.0 created it

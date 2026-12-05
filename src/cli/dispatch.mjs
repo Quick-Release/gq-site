@@ -382,6 +382,7 @@ function parseArguments(argv) {
     "--upload",
     "--local",
     "--alert",
+    "--security",
     "--restore",
     "--archive",
   ]);
