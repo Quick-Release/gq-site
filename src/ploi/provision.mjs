@@ -15,12 +15,13 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { applyEnv } from "../dotenv-text.mjs";
+import { registerSecret } from "../cli/secret-output.mjs";
+import { applyEnv, isParseableDotenv, parseDotenv } from "../dotenv-text.mjs";
 import { updateManifest } from "../manifest/manifest.mjs";
 import { isCommerce } from "../manifest/variant.mjs";
 import { createReporter } from "../cli/reporter.mjs";
 import { findCrontab, wpCronCrontab } from "./crontabs.mjs";
-import { createPloiServerClient } from "./server-client.mjs";
+import { createPloiServerClient, ploiEnvAnswer, ploiEnvText } from "./server-client.mjs";
 
 const placeholderPattern = /replace-me|replace-with/u;
 // What the storefront's BFF proves itself to GQ eCommerce with: the CMS and
@@ -69,13 +70,7 @@ export function readProvisionConfig(root, ops, configPath = join(root, "gq.ops.j
 // from the configured admin/frontend hostnames.
 export function renderEnv(
   template,
-  {
-    database,
-    password,
-    adminDomain,
-    frontendDomain,
-    secret = () => randomBytes(48).toString("base64url"),
-  },
+  { database, password, adminDomain, frontendDomain, secret = generatedSalt },
 ) {
   const env = template
     .replace(/^WP_HOME=.*$/mu, `WP_HOME='https://${adminDomain}'`)
@@ -84,19 +79,101 @@ export function renderEnv(
     .replace(/^DB_NAME=.*$/mu, `DB_NAME='${database}'`)
     .replace(/^DB_USER=.*$/mu, `DB_USER='${database}'`)
     .replace(/^DB_PASSWORD=.*$/mu, `DB_PASSWORD='${password}'`)
-    .replace(/^([A-Z_]+(?:KEY|SALT))='replace-me'$/gmu, (_, key) => `${key}='${secret()}'`);
+    .replace(/^([A-Z_]+)='replace-me'$/gmu, (line, key) =>
+      WORDPRESS_SALTS.includes(key) ? `${key}='${secret()}'` : line,
+    );
   if (placeholderPattern.test(env)) {
     throw new Error("The .env template still has placeholders after rendering.");
+  }
+  // Read back as the CMS would before it's ever written.
+  if (!isParseableDotenv(env) || parseDotenv(env).DB_NAME !== database) {
+    throw new Error(
+      "The .env template isn't one gq can write (only NAME=value lines, `#` comments and blank lines, with DB_NAME set): fix ploi.envTemplate.",
+    );
   }
   return env;
 }
 
+// Ready when it's a .env gq may edit, its DB_NAME (as the CMS reads it: the
+// last assignment, an inline comment dropped) is the database, and no value
+// the CMS would load is still a template placeholder.
 export function isEnvReady(env, database) {
+  if (!isParseableDotenv(env)) return false;
+  const values = parseDotenv(env);
   return (
-    typeof env === "string" &&
-    env.includes(`DB_NAME='${database}'`) &&
-    !placeholderPattern.test(env)
+    values.DB_NAME === database &&
+    !Object.values(values).some((value) => placeholderPattern.test(value))
   );
+}
+
+// WordPress's salts: the only values repair ever generates.
+const WORDPRESS_SALTS = Object.freeze([
+  "AUTH_KEY",
+  "SECURE_AUTH_KEY",
+  "LOGGED_IN_KEY",
+  "NONCE_KEY",
+  "AUTH_SALT",
+  "SECURE_AUTH_SALT",
+  "LOGGED_IN_SALT",
+  "NONCE_SALT",
+]);
+
+// The site .env with the database's credentials set in place, and any of
+// WordPress's salts still a template placeholder generated, every other line
+// kept (custom settings, GQ_TELEMETRY_*). For a .env gq may edit; only a
+// confirmed-missing one is written from the template.
+export function repairEnv(current, { database, password, secret = generatedSalt }) {
+  const values = parseDotenv(current);
+  const salts = Object.fromEntries(
+    WORDPRESS_SALTS.filter((name) => placeholderPattern.test(values[name] ?? "")).map((name) => [
+      name,
+      secret(),
+    ]),
+  );
+  const { output } = applyEnv(current, {
+    DB_NAME: database,
+    DB_USER: database,
+    DB_PASSWORD: password,
+    ...salts,
+  });
+  if (Object.values(parseDotenv(output)).some((value) => placeholderPattern.test(value))) {
+    throw new Error(
+      "The site .env still has template placeholders gq won't fill: fix the .env by hand in Ploi, then re-run.",
+    );
+  }
+  return output;
+}
+
+function generatedSalt() {
+  const salt = randomBytes(48).toString("base64url");
+  registerSecret(salt);
+  return salt;
+}
+
+// The .env a database step writes, built from a read made just before (never
+// inspection's): the existing one repaired when Ploi gives one gq may edit,
+// else, after Ploi's 404 only, the template rendered. Any other answer stops
+// the step before anything is written.
+async function databaseEnv(config, state, password, { client, siteId }) {
+  const answer = ploiEnvAnswer(
+    await client.request("GET", `/sites/${siteId}/env`, undefined, { allowNotFound: true }),
+  );
+  state.env = answer.text;
+  state.envStatus = answer.status;
+  if (answer.status === "present") {
+    return repairEnv(answer.text, { database: config.database, password });
+  }
+  if (answer.status !== "missing") {
+    throw new Error(
+      "gq couldn't read the site .env (Ploi's answer isn't one gq may edit), so it didn't write one: fix the .env by hand in Ploi, then re-run.",
+    );
+  }
+  return renderEnv(config.envTemplate, {
+    database: config.database,
+    password,
+    adminDomain: config.domain,
+    frontendDomain: config.frontendDomain,
+  });
 }
 
 export async function inspect(client, config, resolveHost) {
@@ -144,7 +221,11 @@ export async function inspect(client, config, resolveHost) {
     ]);
     state.site = site.data ?? state.site;
     state.repository = repository?.data?.repository ?? null;
-    state.env = env?.data ?? env?.env ?? null;
+    // Only Ploi's 404 says the .env is missing, and only text that parses as
+    // a .env is one; anything else is unreadable, and never written over.
+    const answer = ploiEnvAnswer(env);
+    state.env = answer.text;
+    state.envStatus = answer.status;
     state.envReady = isEnvReady(state.env, config.database);
     state.deployScript = deployScript.deploy_script ?? "";
     state.certificate =
@@ -205,7 +286,15 @@ export function planActions(config, state) {
     add("update", "deployments", `switch from git (${linked}) to ${custom}, keeping the site .env`);
   } else add("create", "deployments", custom);
 
-  if (!state.database) {
+  if (site && state.envStatus === "unreadable") {
+    // Both database steps write the .env from the template: never over a
+    // .env gq couldn't read, which would drop every setting it holds.
+    add(
+      "warn",
+      "env-unreadable",
+      "Ploi answered, but gq couldn't read the site .env (empty, or an answer it doesn't know), so it won't replace it: check the .env in Ploi, then re-run",
+    );
+  } else if (!state.database) {
     add(
       "create",
       "database",
@@ -339,11 +428,17 @@ export async function applyAction(action, context) {
       // Removing the git repository may reset the site directory, so the
       // Ploi-managed .env (database credentials, salts) is restored after.
       const envPath = `/sites/${siteId()}/env`;
-      const readEnv = async () => {
-        const response = await client.request("GET", envPath, undefined, { allowNotFound: true });
-        return response?.data ?? response?.env ?? null;
-      };
-      const env = state.repository ? await readEnv() : null;
+      const readEnv = async () =>
+        ploiEnvAnswer(await client.request("GET", envPath, undefined, { allowNotFound: true }));
+      const backup = state.repository ? await readEnv() : null;
+      // Never removed without a .env to restore, or Ploi's word that there is
+      // none.
+      if (backup?.status === "unreadable") {
+        throw new Error(
+          "gq couldn't read the site .env to keep it across the switch, so it didn't remove the git repository: check the .env in Ploi, then re-run.",
+        );
+      }
+      const env = backup?.status === "present" ? backup.text : null;
       try {
         if (state.repository) {
           await client.request("DELETE", `/sites/${siteId()}/repository`);
@@ -365,7 +460,9 @@ export async function applyAction(action, context) {
       } finally {
         // Runs even if the switch failed half-way: never leave the site
         // without its .env.
-        if (typeof env === "string" && env.trim() && (await readEnv()) !== env) {
+        // Restored unless Ploi still holds it; a read that fails restores too.
+        const after = env === null ? null : await readEnv().catch(() => null);
+        if (env !== null && after?.text !== env) {
           await client.request("PATCH", envPath, { content: env });
         }
       }
@@ -373,12 +470,8 @@ export async function applyAction(action, context) {
     }
     case "database-credentials": {
       const password = randomBytes(24).toString("base64url");
-      const env = renderEnv(config.envTemplate, {
-        database: config.database,
-        password,
-        adminDomain: config.domain,
-        frontendDomain: config.frontendDomain,
-      });
+      registerSecret(password);
+      const env = await databaseEnv(config, state, password, { client, siteId: siteId() });
       const usersPath = `/databases/${state.database.id}/users`;
       const findUser = async () =>
         ((await client.request("GET", usersPath)).data ?? []).find(
@@ -405,12 +498,8 @@ export async function applyAction(action, context) {
       // fails, a re-run regenerates both; the reverse order would lose the
       // password.
       const password = randomBytes(24).toString("base64url");
-      const env = renderEnv(config.envTemplate, {
-        database: config.database,
-        password,
-        adminDomain: config.domain,
-        frontendDomain: config.frontendDomain,
-      });
+      registerSecret(password);
+      const env = await databaseEnv(config, state, password, { client, siteId: siteId() });
       await client.request("PATCH", `/sites/${siteId()}/env`, { content: env });
       state.database = (
         await client.request("POST", "/databases", {
@@ -425,8 +514,14 @@ export async function applyAction(action, context) {
     }
     case "storefront-proxy-secret": {
       const envPath = `/sites/${siteId()}/env`;
-      const current = await client.request("GET", envPath);
-      const { output, changed } = applyEnv(current?.data ?? current?.env ?? "", {
+      const current = ploiEnvText(await client.request("GET", envPath));
+      // Never a replacement built from nothing: that would wipe the .env.
+      if (!isParseableDotenv(current)) {
+        throw new Error(
+          "gq couldn't read the Ploi site's .env, so it didn't change it; check it in Ploi and run gq ploi provision again.",
+        );
+      }
+      const { output, changed } = applyEnv(current, {
         [STOREFRONT_PROXY_SECRET]: config.storefrontProxySecret,
       });
       if (changed.length > 0) await client.request("PATCH", envPath, { content: output });

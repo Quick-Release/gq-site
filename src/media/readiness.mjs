@@ -19,7 +19,7 @@ import { frontendAccessHint, frontendFetch } from "../frontend/access.mjs";
 import { parseDotenv } from "../dotenv-text.mjs";
 import { GOOGLE_FONTS_KEY } from "../ploi/fonts.mjs";
 import { mediaEnv } from "../ploi/media.mjs";
-import { createPloiServerClient } from "../ploi/server-client.mjs";
+import { createPloiServerClient, ploiEnvText } from "../ploi/server-client.mjs";
 import { createR2Client } from "../r2.mjs";
 
 // The plugin that moves uploads to R2 (Human Made S3 Uploads).
@@ -181,7 +181,7 @@ async function checkCmsEnv({ ops, env, fetch }) {
       fetch,
     });
     const response = await client.request("GET", `/sites/${ops.ploi.siteId}/env`);
-    current = parseDotenv(String(response?.data ?? response?.env ?? ""));
+    current = parseDotenv(ploiEnvText(response) ?? "");
   } catch (error) {
     return {
       check: notReady(name, `couldn't read the CMS's .env from Ploi: ${messageOf(error)}`, "retry"),

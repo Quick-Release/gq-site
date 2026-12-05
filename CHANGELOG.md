@@ -3,8 +3,21 @@
 All notable changes to `@getquick/site` are recorded here. Versions follow
 [Semantic Versioning](https://semver.org/); each release is tagged `v<version>`.
 
-## Unreleased
+## 0.45.3 — 2026-12-05
 
+- `gq telemetry` gives a Site its Plugin telemetry credential (gq-platform
+  ADR 0016) for staging or production, never local or dev: `provision`,
+  `rotate` and `revoke` a per-Site Ed25519 key in `gq-telemetry`'s Site
+  registry, `off` and `on` switch a stage, `status` checks the registry
+  against the Site's Sigillo, and `ploi` gives the CMS's `.env` what
+  gq-config's collector reads: the key, the Site ID, the receiver's origin
+  and the Site's off switch, mirrored from the registry. `ploi` delivers the
+  stage of the Ploi site's CMS, `gq.ops.json` `ploi.stage` (`staging` or
+  `production`, production when left out), and gives a key only to a CMS
+  whose `.env` already names that WordPress stage (`WP_ENVIRONMENT_TYPE`, else
+  `WP_ENV`); gq never sets it. The private key lives only in the stage's Sigillo environment and
+  the CMS. The registry's Access service token and the receiver's origin are
+  read from GQ Platform `ops`. See [Plugin telemetry credential](docs/guides/plugin-telemetry.md).
 - **Every Site installs and activates Two Factor and its WebAuthn provider**
   (`wp-plugin/two-factor` 0.17.0, `wp-plugin/two-factor-provider-webauthn`
   2.6.4, from `repo.wp-packages.org`), content and commerce alike. Both CMS

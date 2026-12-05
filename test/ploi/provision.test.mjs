@@ -2,6 +2,8 @@
 // The command itself is covered at the run() seam in ploi-workflows.test.mjs.
 import assert from "node:assert/strict";
 import test from "node:test";
+import { redactKnownSecrets, withSecretScope } from "../../src/cli/secret-output.mjs";
+import { createPloiServerClient } from "../../src/ploi/server-client.mjs";
 
 import {
   applyAction,
@@ -49,12 +51,15 @@ function fakeClient(fixture) {
     async list(path) {
       return fixture.lists[path] ?? [];
     },
-    async request(method, path, body) {
+    async request(method, path, body, { allowNotFound = false } = {}) {
       if (method !== "GET") {
         writes.push({ method, path, body });
         return fixture.responses?.[`${method} ${path}`] ?? { data: {} };
       }
-      return fixture.gets[path] ?? {};
+      // A path the fixture doesn't hold is Ploi's 404, which the client turns
+      // into null when the caller allows it.
+      if (!(path in fixture.gets)) return allowNotFound ? null : {};
+      return fixture.gets[path];
     },
   };
 }
@@ -231,11 +236,13 @@ test("plans the switch from a git repository to custom deployments", async () =>
   assert.match(deployments.title, /Quick-Release\/larkspur/u);
 });
 
-function repositoryClient({ env, failCustom = false }) {
+function repositoryClient({ env, failCustom = false, missing = false }) {
   const state = { env, repository: { provider: "github" }, writes: [] };
   state.client = {
-    async request(method, path, body) {
+    async request(method, path, body, { allowNotFound = false } = {}) {
       state.writes.push(`${method} ${path}`);
+      // Ploi's 404 for a site without a .env.
+      if (method === "GET" && path === "/sites/10/env" && missing) return allowNotFound ? null : {};
       if (method === "GET" && path === "/sites/10/env") return { data: state.env };
       if (method === "GET" && path === "/sites/10/repository")
         return { data: { repository: state.repository } };
@@ -282,7 +289,9 @@ test("recreates the database user with the password written to the .env", async 
   let users = [{ id: 7, user: "larkspur_staging" }];
   const writes = [];
   const client = {
-    async request(method, path, body) {
+    async request(method, path, body, { allowNotFound = false } = {}) {
+      // Ploi's 404: the site has no .env yet.
+      if (method === "GET" && path === "/sites/10/env") return allowNotFound ? null : {};
       writes.push({ method, path, body });
       if (method === "GET") return { data: users };
       if (method === "DELETE") users = [];
@@ -337,4 +346,282 @@ test("adds the WP-Cron crontab as the site's user, every minute", async () => {
   assert.equal(step.kind, "create");
   await applyAction(step, { client, config, state });
   assert.deepEqual(client.writes, [{ method: "POST", path: "/crontabs", body: WP_CRON_CRONTAB }]);
+});
+
+test("never rewrites a .env Ploi answered without one: only a 404 means it's missing", async () => {
+  for (const answer of [
+    {},
+    { content: "" },
+    { content: "  \n" },
+    { data: null },
+    { content: "Permission denied" },
+    { content: "Error=Permission denied" },
+    { content: "<html>Server Error</html>" },
+  ]) {
+    const fixture = provisionedFixture();
+    fixture.gets["/sites/10/env"] = answer;
+    const state = await inspect(fakeClient(fixture), config, resolvesToServer);
+    const plan = planActions(config, state);
+    assert.equal(
+      plan.find((item) => item.id === "database-credentials"),
+      undefined,
+      JSON.stringify(answer),
+    );
+    assert.equal(
+      plan.find((item) => item.id === "database"),
+      undefined,
+    );
+    const unreadable = plan.find((item) => item.id === "env-unreadable");
+    assert.equal(unreadable?.kind, "warn", JSON.stringify(answer));
+    assert.match(unreadable.title, /couldn't read the site \.env/u);
+  }
+
+  // Ploi's 404: the site has no .env yet, so it is written from the template.
+  const missing = provisionedFixture();
+  delete missing.gets["/sites/10/env"];
+  const plan = planActions(config, await inspect(fakeClient(missing), config, resolvesToServer));
+  assert.equal(plan.find((item) => item.id === "database-credentials").kind, "update");
+});
+
+test("Ploi's client answers null only for an allowed 404, never for a body that is JSON null", async () => {
+  const fetch = async (url) =>
+    String(url).endsWith("/missing")
+      ? new Response("", { status: 404 })
+      : new Response("null", { status: 200, headers: { "content-type": "application/json" } });
+  const client = createPloiServerClient({ token: "ploi-secret", serverId: "1", fetch });
+  assert.equal(await client.request("GET", "/missing", undefined, { allowNotFound: true }), null);
+  assert.deepEqual(
+    await client.request("GET", "/sites/10/env", undefined, { allowNotFound: true }),
+    {},
+  );
+});
+
+test("a generated database password never reaches output, even in Ploi's refusal", async () => {
+  await withSecretScope(async () => {
+    let password;
+    const client = {
+      async request(method, path, body, { allowNotFound = false } = {}) {
+        if (method === "GET" && path === "/sites/10/env") return allowNotFound ? null : {};
+        if (method === "POST" && path === "/databases") {
+          password = body.password;
+          throw new Error(
+            `Ploi POST /databases failed with 422: the password ${password} is invalid`,
+          );
+        }
+        return { data: {} };
+      },
+    };
+    const error = await applyAction(
+      { id: "database" },
+      { client, config, state: { site: { id: 10 }, envStatus: "missing" } },
+    ).then(
+      () => assert.fail("expected the refusal"),
+      (caught) => caught,
+    );
+    assert.ok(password);
+    assert.ok(!redactKnownSecrets(error.message).includes(password));
+  });
+});
+
+test("repairs the database credentials inside the existing .env, keeping every other line", async () => {
+  const existing = [
+    "DB_NAME='old_name'",
+    "DB_USER='old_name'",
+    "DB_PASSWORD='old'",
+    "WP_HOME='https://custom.example.test'",
+    "AUTH_KEY='kept-salt'",
+    "GQ_TELEMETRY_DISABLED='1'",
+    "CUSTOM_SETTING='kept'",
+    "",
+  ].join("\n");
+  const fixture = provisionedFixture();
+  fixture.gets["/sites/10/env"] = { content: existing };
+  const client = fakeClient(fixture);
+  const state = await inspect(client, config, resolvesToServer);
+  assert.equal(
+    planActions(config, state).find((item) => item.id === "database-credentials").kind,
+    "update",
+  );
+
+  await applyAction({ id: "database-credentials" }, { client, config, state, pollMs: 1 });
+
+  const envWrite = client.writes.find((write) => write.path === "/sites/10/env");
+  const userWrite = client.writes.find(
+    (write) => write.path === "/databases/5/users" && write.method === "POST",
+  );
+  const env = envWrite.body.content;
+  assert.match(env, /^DB_NAME='larkspur_staging'$/mu);
+  assert.match(env, /^DB_USER='larkspur_staging'$/mu);
+  assert.match(env, new RegExp(`^DB_PASSWORD='${userWrite.body.password}'$`, "mu"));
+  for (const kept of [
+    "WP_HOME='https://custom.example.test'",
+    "AUTH_KEY='kept-salt'",
+    "GQ_TELEMETRY_DISABLED='1'",
+    "CUSTOM_SETTING='kept'",
+  ]) {
+    assert.ok(env.includes(kept), kept);
+  }
+});
+
+test("a .env is ready by its parsed DB_NAME, however it is quoted", () => {
+  for (const line of [
+    "DB_NAME='larkspur_staging'",
+    'DB_NAME="larkspur_staging"',
+    "DB_NAME=larkspur_staging",
+    "export DB_NAME=larkspur_staging # the site's",
+    "DB_NAME='old'\nDB_NAME='larkspur_staging'",
+  ]) {
+    assert.ok(isEnvReady(`${line}\nAUTH_KEY='salt'\n`, "larkspur_staging"), line);
+  }
+  assert.ok(!isEnvReady("# DB_NAME='larkspur_staging'\nAUTH_KEY='salt'\n", "larkspur_staging"));
+  // phpdotenv's immutable writer still lets a file's later assignment win.
+  assert.ok(!isEnvReady("DB_NAME='larkspur_staging'\nDB_NAME='old'\n", "larkspur_staging"));
+  assert.ok(
+    !isEnvReady("DB_NAME = larkspur_staging\n", "larkspur_staging"),
+    "not a .env gq may edit",
+  );
+});
+
+test("never removes the git repository without a readable .env to restore, or Ploi's 404", async () => {
+  const unreadable = repositoryClient({ env: "Permission denied" });
+  const state = { site: { id: 10 }, repository: { provider: "github" } };
+  await assert.rejects(
+    applyAction({ id: "deployments" }, { client: unreadable.client, config, state, pollMs: 1 }),
+    /couldn't read the site \.env/u,
+  );
+  assert.ok(!unreadable.writes.some((write) => write.startsWith("DELETE")));
+
+  const missing = repositoryClient({ env: null, missing: true });
+  await applyAction(
+    { id: "deployments" },
+    {
+      client: missing.client,
+      config,
+      state: { site: { id: 10 }, repository: { provider: "github" } },
+      pollMs: 1,
+    },
+  );
+  assert.ok(missing.writes.includes("DELETE /sites/10/repository"));
+});
+
+test("a database step on a site made in the same run reads its .env first, and stops on one it can't read", async () => {
+  for (const [answer, outcome] of [
+    [null, "template"],
+    [{ content: "Permission denied" }, "refused"],
+    [{ content: "CUSTOM='kept'\n" }, "repaired"],
+  ]) {
+    const writes = [];
+    const client = {
+      async request(method, path, body, { allowNotFound = false } = {}) {
+        if (method === "GET" && path === "/sites/10/env")
+          return answer === null ? (allowNotFound ? null : {}) : answer;
+        writes.push({ method, path, body });
+        return { data: {} };
+      },
+    };
+    const run = applyAction({ id: "database" }, { client, config, state: { site: { id: 10 } } });
+    if (outcome === "refused") {
+      await assert.rejects(run, /couldn't read the site \.env/u);
+      assert.equal(writes.length, 0);
+      continue;
+    }
+    await run;
+    const env = writes.find(({ path }) => path === "/sites/10/env").body.content;
+    if (outcome === "repaired") assert.match(env, /^CUSTOM='kept'$/mu);
+    else assert.match(env, /^DB_NAME='larkspur_staging'$/mu);
+  }
+});
+
+test("the switch to custom deployments restores the .env even when the read after it fails", async () => {
+  const ploi = repositoryClient({ env: "DB_NAME='larkspur_staging'\n" });
+  const request = ploi.client.request;
+  let reads = 0;
+  ploi.client.request = async (method, path, ...rest) => {
+    if (method === "GET" && path === "/sites/10/env" && (reads += 1) > 1)
+      throw new Error("Ploi GET .env failed with HTTP 500");
+    return request(method, path, ...rest);
+  };
+  await applyAction(
+    { id: "deployments" },
+    {
+      client: ploi.client,
+      config,
+      state: { site: { id: 10 }, repository: { provider: "github" } },
+      pollMs: 1,
+    },
+  ).catch(() => {});
+  assert.ok(ploi.writes.includes("PATCH /sites/10/env"));
+  assert.equal(ploi.env, "DB_NAME='larkspur_staging'\n");
+});
+
+test("a database step re-reads the .env just before writing it, never trusting inspection", async () => {
+  const writes = [];
+  const client = {
+    async request(method, path, body) {
+      if (method === "GET" && path === "/sites/10/env") return { content: "CUSTOM='kept'\n" };
+      if (method === "GET") return { data: [] };
+      writes.push({ method, path, body });
+      return { data: {} };
+    },
+  };
+  // Inspection saw Ploi's 404; a .env has appeared since.
+  const state = { site: { id: 10 }, database: { id: 5 }, envStatus: "missing" };
+  await applyAction({ id: "database-credentials" }, { client, config, state, pollMs: 1 });
+  const env = writes.find(({ path }) => path === "/sites/10/env").body.content;
+  assert.match(env, /^CUSTOM='kept'$/mu);
+});
+
+test("repair generates only WordPress's salts, never touching another placeholder-looking value", async () => {
+  const existing = [
+    "DB_NAME='old'",
+    "GQ_TELEMETRY_PRIVATE_KEY='replace-me'",
+    "GQ_TELEMETRY_PRIVATE_KEY='valid-later-seed'",
+    "AUTH_KEY='replace-me'",
+    "",
+  ].join("\n");
+  const writes = [];
+  const client = {
+    async request(method, path, body) {
+      if (method === "GET" && path === "/sites/10/env") return { content: existing };
+      if (method === "GET") return { data: [] };
+      writes.push({ method, path, body });
+      return { data: {} };
+    },
+  };
+  const state = { site: { id: 10 }, database: { id: 5 } };
+  await applyAction({ id: "database-credentials" }, { client, config, state, pollMs: 1 });
+  const env = writes.find(({ path }) => path === "/sites/10/env").body.content;
+  assert.match(env, /^GQ_TELEMETRY_PRIVATE_KEY='valid-later-seed'$/mu);
+  assert.match(env, /^GQ_TELEMETRY_PRIVATE_KEY='replace-me'$/mu, "left as it was");
+  assert.doesNotMatch(env, /^AUTH_KEY='replace-me'$/mu);
+});
+
+test("the template render generates only WordPress's salts and is checked before it's written", () => {
+  const rendered = renderEnv(`${template}\nSTRIPE_KEY='keep-me'\n`, {
+    database: "larkspur_staging",
+    password: "pw",
+    adminDomain: "admin.example.test",
+    frontendDomain: "fe.example.test",
+  });
+  assert.match(rendered, /^STRIPE_KEY='keep-me'$/mu);
+  assert.throws(
+    () =>
+      renderEnv(`${template}\nSTRIPE_KEY='replace-me'\n`, {
+        database: "larkspur_staging",
+        password: "pw",
+        adminDomain: "a.test",
+        frontendDomain: "f.test",
+      }),
+    /placeholders/u,
+  );
+  assert.throws(
+    () =>
+      renderEnv(template.replace(/^DB_NAME=.*$/mu, "DB_NAME = x"), {
+        database: "larkspur_staging",
+        password: "pw",
+        adminDomain: "a.test",
+        frontendDomain: "f.test",
+      }),
+    /template/u,
+  );
 });

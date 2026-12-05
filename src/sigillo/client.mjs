@@ -1,6 +1,8 @@
 import { access, readFile } from "node:fs/promises";
 import { join } from "node:path";
 
+import { isPublicSettingName, registerSecret } from "../cli/secret-output.mjs";
+
 // The Site's Sigillo CLI as gq's commands call it: the project and
 // environments gq.ops.json maps, and a secrets client (list, get, set) for one
 // environment of the Site's project or of another project on the same server
@@ -39,7 +41,15 @@ async function secretsClient({ context, env, exec }, flags) {
       env,
       input,
     });
-    if (result.code !== 0) throw new Error(`sigillo ${args[0]} failed: ${result.stderr.trim()}`);
+    if (result.code !== 0) {
+      // A write's stderr may repeat the value it was given: only its exit
+      // code is shown.
+      const detail =
+        args[1] === "set"
+          ? `secrets set ${args[2]} failed (exit ${result.code})`
+          : `${args[0]} failed: ${result.stderr.trim()}`;
+      throw Object.assign(new Error(`sigillo ${detail}`), { exitCode: result.code });
+    }
     return result.stdout;
   }
 
@@ -49,8 +59,13 @@ async function secretsClient({ context, env, exec }, flags) {
     // The environment's secret listing (names, not values).
     list: () => call(["secrets", ...flags]),
     set: (name, value) => call(["secrets", "set", name, ...flags], value),
-    get: async (name) =>
-      (await call(["secrets", "get", name, ...flags, "--raw", "--force"])).trim(),
+    // Every value read is registered with the run's output backstop, but
+    // configuration named as such (secret-output.mjs isPublicSettingName).
+    get: async (name) => {
+      const value = (await call(["secrets", "get", name, ...flags, "--raw", "--force"])).trim();
+      if (!isPublicSettingName(name)) registerSecret(value);
+      return value;
+    },
   };
 }
 

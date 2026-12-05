@@ -145,7 +145,8 @@ test("points the Bedrock .env at DDEV, keeping every other line", () => {
     DB_NAME: "db",
     DB_HOST: "db",
     WP_HOME: "http://larkspur-admin.ddev.site",
-    WP_SITEURL: "${WP_HOME}/wp",
+    // Resolved as the CMS's phpdotenv resolves it.
+    WP_SITEURL: "http://larkspur-admin.ddev.site/wp",
     AUTH_KEY: "keep",
     DB_USER: "db",
     DB_PASSWORD: "db",

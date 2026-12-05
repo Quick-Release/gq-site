@@ -8,6 +8,7 @@ import {
   select,
   spinner,
 } from "@clack/prompts";
+import { redactKnownSecrets } from "./secret-output.mjs";
 
 export async function chooseCommand(endpoints) {
   intro("gq operations");
@@ -54,7 +55,7 @@ export async function chooseCommand(endpoints) {
 
 export async function confirmMutation({ operation, method, url }) {
   const answer = await confirm({
-    message: `${method} ${url}\nRun ${operation}?`,
+    message: redactKnownSecrets(`${method} ${url}\nRun ${operation}?`),
     initialValue: false,
   });
   if (isCancel(answer) || !answer) {

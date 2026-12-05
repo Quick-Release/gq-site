@@ -1,6 +1,6 @@
 import { requestJson } from "../ops/http.mjs";
 import { VERSION } from "../version.mjs";
-import { ploiErrorDetail } from "./errors.mjs";
+import { envFailure, isEnvPath, ploiErrorDetail } from "./errors.mjs";
 
 const API_BASE_URL = "https://ploi.io/api";
 const MAX_PAGES = 100;
@@ -9,10 +9,15 @@ export function createPloiClient(options) {
   const token = required(options.token, "PLOI_API_TOKEN");
   const fetchImplementation = options.fetchImplementation;
 
+  // Never follows a redirect: it could lead a page, or anything else, to a
+  // site's .env, past the checks on the URL gq asked for. A redirect fails
+  // the request, and nothing from it is shown.
   async function request(path, options = {}) {
     const body = options.body === undefined ? undefined : JSON.stringify(options.body);
-    return requestJson(withQuery(toApiUrl(path), options.query), {
+    let failed = false;
+    const answer = requestJson(withQuery(toApiUrl(path), options.query), {
       fetchImplementation,
+      redirect: "error",
       method: options.method,
       body,
       acceptedStatuses: options.acceptedStatuses,
@@ -25,9 +30,21 @@ export function createPloiClient(options) {
           : { "Content-Type": "application/json" }),
       },
       errorMessage(response, payload) {
+        if (isEnvPath(path)) return envFailure(options.method || "GET", response.status);
         return ploiErrorDetail(payload) || `Ploi request failed with HTTP ${response.status}.`;
       },
+    }).catch((error) => {
+      // fetch's own failure (a redirect, the network) carries no Ploi text.
+      if (!(error instanceof TypeError)) throw error;
+      failed = true;
     });
+    const result = await answer;
+    if (failed) {
+      throw new Error(
+        "Ploi request failed before an answer: a network error, or a redirect, which gq never follows.",
+      );
+    }
+    return result;
   }
 
   async function list(path, options = {}) {
@@ -49,6 +66,10 @@ export function createPloiClient(options) {
       items.push(...payload.data);
       next = payload.links?.next || payload.meta?.next_page_url || null;
       if (next) next = toApiUrl(next);
+      // A site's .env is never fetched by following a link.
+      if (next && isEnvPath(new URL(next).pathname)) {
+        throw new Error("gq won't follow a page link to a site's .env.");
+      }
     }
 
     return items;

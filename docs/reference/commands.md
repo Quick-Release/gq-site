@@ -77,6 +77,11 @@ gq frontend events check [--url <frontend origin>] [--json]
 gq site check [--url <frontend origin>] [--alert] [--json]
 gq site check --local [--json]
 
+gq telemetry provision | rotate | revoke <staging|production>
+gq telemetry off | on <staging|production>
+gq telemetry status <staging|production> [--json]
+gq telemetry ploi <staging|production> [--dry-run]
+
 gq offboard [--dry-run] [--yes]
 gq offboard --restore [--dry-run] [--yes]
 gq offboard --archive [--dry-run] [--yes]
@@ -117,6 +122,14 @@ value of any URL query parameter whose name has the word token, key, secret or
 signature, such as the `token` in a site's `deploy_webhook_url`. Booleans and
 nulls stay. The other `ploi` and `cloudflare` commands print only selected,
 non-secret fields.
+A Site's `.env` never reaches the terminal. `environment.get-env-from-site`
+prints only how many assignments the `.env` has, and
+`environment.update-env-from-site` only that it succeeded; their `--dry-run`
+shows the method and path only, and both refuse `--all`, `--query` and
+paging. A failed `.env` request shows only its HTTP status. View the `.env`
+in the Ploi dashboard. Malformed `--data` is reported without echoing it. Every
+secret value a command has read from Sigillo or made, such as a telemetry
+key, is replaced with `[redacted]` in anything `gq` prints.
 The `cloudflare accounts|zones|zone|dns` commands are read-only.
 
 `gq offboard` records `offboarded` in `gq.ops.json`, then cuts a Site's public
@@ -128,8 +141,8 @@ outside a terminal. While `offboarded` is set, every command that would expose
 the Site again refuses: `cloudflare media|deploy-token|ci|releases|custom-hostname`
 (not its `status`),
 `github setup`, `ci deploy`, `ploi provision|events|media|release`, a
-`ploi api` operation that writes (unless `--dry-run`), `release push|tag|package` and
-`frontend refresh|secrets`. `--archive` (irreversible, only once `offboarded`
+`ploi api` operation that writes (unless `--dry-run`), `release push|tag|package`,
+`frontend refresh|secrets` and `telemetry provision|rotate|on` (`telemetry ploi` then only clears the CMS). `--archive` (irreversible, only once `offboarded`
 is recorded) archives the Site's content to
 `r2://offboarded-clients/<project>/<UTC date>/`, reads it all back, and only
 then deletes its Ploi site, Workers, D1 stores, buckets, its own backups,
@@ -148,6 +161,13 @@ behind Cloudflare Access; `put` refuses bytes without a passing `validate`
 confirms the new revision. `gq wp` is break-glass WP-CLI through a Ploi
 one-off script, from an allowlist, with a `gq db backup` before any write. See
 [Agent access to production CMS content](../guides/cms-content.md).
+`gq telemetry` gives the Site its Plugin telemetry credential for staging or
+production (never local or dev), rotates or revokes it, gives the CMS what
+gq-config's collector reads (the key, the Site ID, the receiver's origin and
+the Site's off switch),
+switches the stage off or on in `gq-telemetry`'s Site registry, and checks the
+registry against Sigillo. See
+[Plugin telemetry credential](../guides/plugin-telemetry.md).
 `gq packages check|propose` read the blueprint, not a Site, and are documented
 in [Blueprint packages](packages.md).
 `gq skills update` works from any Git repository and is documented in the

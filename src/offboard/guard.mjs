@@ -25,6 +25,12 @@ export const GUARDED_COMMANDS = new Set([
   "release tag",
   "frontend refresh",
   "frontend secrets",
+  // Plugin telemetry: issuing a credential, or switching it on. Revoking and
+  // switching off reduce exposure, so they stay open; `telemetry ploi` refuses
+  // on its own unless it only clears the CMS (telemetry/commands.mjs).
+  "telemetry provision",
+  "telemetry rotate",
+  "telemetry on",
 ]);
 
 // Throws when `parsed` (the dispatcher's) is a guarded command and `config`

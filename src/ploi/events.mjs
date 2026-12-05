@@ -19,13 +19,13 @@
 //
 //   gq ploi events [--dry-run]
 
-import { applyEnv } from "../dotenv-text.mjs";
+import { applyEnv, isParseableDotenv } from "../dotenv-text.mjs";
 import { createReporter } from "../cli/reporter.mjs";
 import { MINIMUM_SECRET_LENGTH } from "../frontend/commands.mjs";
 import { CMS_CONSENT_READ_TOKEN, CONSENT_READ_TOKEN } from "../frontend/consent.mjs";
 import { refuseOnCommerce } from "../manifest/variant.mjs";
 import { findCrontab, retryCrontab } from "./crontabs.mjs";
-import { createPloiServerClient } from "./server-client.mjs";
+import { createPloiServerClient, ploiEnvText, UNREADABLE_ENV } from "./server-client.mjs";
 
 export { RETRY_COMMAND, retryCrontab } from "./crontabs.mjs";
 
@@ -42,10 +42,12 @@ export async function inspectCmsEvents({ ops, token, secret, consentToken, fetch
   const client = createPloiServerClient({ token, serverId: ops.ploi.serverId, fetch });
   const sitePath = `/sites/${ops.ploi.siteId}`;
   const response = await client.request("GET", `${sitePath}/env`);
-  const current = response?.data ?? response?.env;
+  const current = ploiEnvText(response);
   if (typeof current !== "string" || !current.trim()) {
     throw new Error("The Ploi site has no .env yet; run gq ploi provision first.");
   }
+  // Never written over: text that isn't a .env (an error, "Permission denied").
+  if (!isParseableDotenv(current)) throw new Error(UNREADABLE_ENV);
   const { output, changed } = applyEnv(current, {
     [EVENT_SECRET]: secret,
     ...(consentToken

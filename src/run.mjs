@@ -2,6 +2,7 @@ import { setTimeout } from "node:timers/promises";
 
 import { log } from "@clack/prompts";
 import { runCli } from "./cli/dispatch.mjs";
+import { redactingStream, redactKnownSecrets, withSecretScope } from "./cli/secret-output.mjs";
 
 // The whole CLI behind one in-process call: every provider request goes
 // through `fetch`, every child process through `exec`, every DNS lookup
@@ -30,13 +31,37 @@ export async function run(
   if (typeof stdout?.write !== "function" || typeof stderr?.write !== "function") {
     throw new TypeError("run() requires stdout and stderr streams.");
   }
+  // Every write, Clack's included, goes through the run's secret backstop.
+  const out = redactingStream(stdout);
+  const err = redactingStream(stderr);
   const io = {
-    stdout,
-    stderr,
-    out: (line) => stdout.write(`${line}\n`),
-    err: (line) => stderr.write(`${line}\n`),
+    stdout: out,
+    stderr: err,
+    out: (line) => out.write(`${line}\n`),
+    err: (line) => err.write(`${line}\n`),
   };
+  return withSecretScope(async () => {
+    try {
+      return await runInScope(argv, {
+        cwd,
+        env,
+        fetch,
+        exec,
+        lookup,
+        clock,
+        stdin,
+        io,
+        interactive,
+      });
+    } finally {
+      // Whatever a write held back (the start of a secret) goes out, masked.
+      out.flushRedacted();
+      err.flushRedacted();
+    }
+  });
+}
 
+async function runInScope(argv, { cwd, env, fetch, exec, lookup, clock, stdin, io, interactive }) {
   try {
     return (
       (await runCli(argv, {
@@ -52,7 +77,7 @@ export async function run(
       })) ?? 0
     );
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = redactKnownSecrets(error instanceof Error ? error.message : String(error));
     if (interactive) log.error(message);
     else io.err(`gq: ${message}`);
     return 1;

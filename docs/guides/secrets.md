@@ -121,6 +121,28 @@ gq sigillo secrets local delete COMPOSER_AUTH
 
 Never copy either into a Site's Sigillo, `.env` or `~/.config/gq/ops.env`.
 
+## GQ Platform `ops`: the telemetry registry
+
+`gq telemetry` changes `gq-telemetry`'s Site registry through a Cloudflare
+Access service token that's the fleet's, not a Site's. The token and the
+receiver's origin live once in GQ Platform `ops`:
+
+| Secret                                | What it is                                                                | Read by                                              |
+| ------------------------------------- | ------------------------------------------------------------------------- | ---------------------------------------------------- |
+| `GQ_TELEMETRY_REGISTRY_URL`           | the registry's HTTPS origin                                               | `gq telemetry`                                       |
+| `GQ_TELEMETRY_REGISTRY_CLIENT_ID`     | the Access service token's Client ID                                      | `gq telemetry`                                       |
+| `GQ_TELEMETRY_REGISTRY_CLIENT_SECRET` | the Access service token's Client Secret                                  | `gq telemetry`                                       |
+| `GQ_TELEMETRY_RECEIVER_URL`           | the receiver's public HTTPS origin (not a secret, kept beside the others) | `gq telemetry ploi`, as the CMS's `GQ_TELEMETRY_URL` |
+
+`gq` reads them per command, with your own Sigillo login, by the same
+precedence as the registry credentials above: GQ Platform `ops` wins, and a
+Site's own copy is used only while `ops` can't give them, with a warning on
+stderr naming them, never their values. The registry's address and its token
+are one unit, always taken whole from one source. Never copy them into a
+Site. A Site's own Plugin telemetry credential, `GQ_TELEMETRY_PRIVATE_KEY`,
+lives in the Site's Sigillo environment for that stage (`staging` or
+`production`); its key ID is derived from it. See [Plugin telemetry credential](plugin-telemetry.md).
+
 ## GQ Platform `ops`: the security alert webhook
 
 `GQ_SECURITY_DISCORD_WEBHOOK_URL` is the Discord webhook the fleet's security
