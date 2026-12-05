@@ -3,7 +3,7 @@
 All notable changes to `@getquick/site` are recorded here. Versions follow
 [Semantic Versioning](https://semver.org/); each release is tagged `v<version>`.
 
-## Unreleased
+## 0.46.0 — 2026-12-05
 
 - **Every Site's CI Worker runs the security checks once a day** (gq-platform
   ADR 0017). A cron in `infra/ci/wrangler.jsonc`, at a UTC minute between
