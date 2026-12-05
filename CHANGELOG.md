@@ -3,6 +3,46 @@
 All notable changes to `@getquick/site` are recorded here. Versions follow
 [Semantic Versioning](https://semver.org/); each release is tagged `v<version>`.
 
+## Unreleased
+
+- **`gq cloudflare cms-edge`** puts the CMS behind Cloudflare's edge
+  (gq-platform ADR 0017): it proxies (orange-clouds) the `domains.admin`
+  records in `cloudflare.zoneId`, refusing while the zone's SSL/TLS mode is
+  Off or Flexible, and adds the zone's `getquick-cms-login` rate-limiting
+  rule on `wp-login.php` and `xmlrpc.php` (root and Bedrock's `/wp/` paths),
+  per IP: 5 requests in 10 seconds on a Free zone, 10 a minute blocked for 10
+  minutes on a paid one. A rule made by hand that already limits
+  `wp-login.php` is left alone, and no DNS record is ever created. It stores
+  a read-only "CMS Edge Check" token in Sigillo staging,
+  `CLOUDFLARE_EDGE_CHECK_API_TOKEN`. `--dry-run` prints the plan; an
+  offboarded Site refuses it.
+- **`gq site check` checks the CMS's edge** (Security area): `cms-proxied`
+  fails while `domains.admin` is DNS only, and `login-rate-limit` fails
+  while no enabled rate-limiting rule in the zone limits `wp-login.php`.
+  Both fail without `CLOUDFLARE_EDGE_CHECK_API_TOKEN` or `cloudflare.zoneId`,
+  and only warn for a CMS hostname outside `cloudflare.zoneName`, where
+  gq-config's failed-login throttling is the only limit.
+- **`gq site check` checks the CMS database user's grants** (`db-grants`).
+  A Ploi one-off script, run as the site's system user, lists
+  `SHOW GRANTS FOR CURRENT_USER()` and strips each grant to its privileges
+  and target on the server: no user, host, password or hash is read or
+  shown. A global privilege (`SUPER`, `FILE`, …), one on another database,
+  `PROXY` or `WITH GRANT OPTION` fails readiness; more than WordPress needs
+  on its own database (Ploi's `ALL PRIVILEGES`) warns, with the
+  `REVOKE`/`GRANT` to narrow it in
+  [provisioning](docs/guides/provisioning.md).
+- **New CMS skeletons no longer install `twentytwentyfive`.**
+  `getquick-theme` is the only theme, and `config/application.php` makes it
+  `WP_DEFAULT_THEME`, so WordPress installs with it active and falls back to
+  it. Nothing used the core theme: the deploy activates and requires
+  `getquick-theme`, and readiness requires it (or its child) active.
+- Existing Sites: bump `@getquick/site`; with the token-manager token, run
+  `gq sigillo run operations -- gq cloudflare cms-edge` (try `--dry-run`
+  first; set the zone's SSL/TLS mode to Full (strict) before), then
+  `pnpm site:check`. Narrow the database user's grants if `db-grants` warns.
+  Dropping `twentytwentyfive` and setting `WP_DEFAULT_THEME` is optional,
+  by hand: see [Generate and sync a site](docs/guides/sites.md).
+
 ## 0.45.3 — 2026-12-05
 
 - `gq telemetry` gives a Site its Plugin telemetry credential (gq-platform

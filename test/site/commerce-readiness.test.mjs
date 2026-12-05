@@ -10,6 +10,7 @@ import test from "node:test";
 
 import { COMMERCE_ROUTES } from "../../src/site/commerce-readiness.mjs";
 import { createFixtureSite, recordingExec, recordingFetch } from "../support/fixture-site.mjs";
+import { EDGE_CHECK_TOKEN, securityResponse, securityState } from "../support/security-world.mjs";
 
 const OPS = Object.freeze({
   schemaVersion: 1,
@@ -18,7 +19,7 @@ const OPS = Object.freeze({
   domains: { admin: "shop-cms.example.test", frontend: "shop.example.test" },
   ploi: { serverId: "12", siteId: "34", systemUser: "shop" },
   media: { bucket: "shop-media", domain: "media.example.test" },
-  cloudflare: { accountId: "account-1" },
+  cloudflare: { accountId: "account-1", zoneId: "zone-1", zoneName: "example.test" },
   wordpress: { plugins: ["gq-design", "woocommerce", "getquick-ecommerce", "s3-uploads"] },
 });
 
@@ -33,6 +34,7 @@ const SECRETS = Object.freeze({
   GETQUICK_STOREFRONT_PROXY_SECRET: PROXY_SECRET,
   TURNSTILE_SECRET: "fixture-turnstile-secret",
   TURNSTILE_EXPECTED_HOSTNAMES: "shop.example.test",
+  CLOUDFLARE_EDGE_CHECK_API_TOKEN: EDGE_CHECK_TOKEN,
 });
 
 // The CMS's WordPress keys and salts, as gq ploi provision generates them:
@@ -53,6 +55,9 @@ const WP_SALTS = Object.freeze(
 );
 
 const CMS_ENV = [
+  "DB_NAME='shop'",
+  "DB_USER='shop'",
+  "DB_PASSWORD='shop-db-password-value'",
   "S3_UPLOADS_BUCKET='shop-media'",
   "S3_UPLOADS_KEY='media-key-id'",
   "S3_UPLOADS_SECRET='media-secret-value'",
@@ -119,10 +124,14 @@ function world(overrides = {}) {
     bucket: new Map(),
     attachments: new Map(),
     nextId: 100,
+    ...securityState({ host: "shop-cms.example.test", database: "shop" }),
     ...overrides,
   };
 
-  const fetch = recordingFetch(({ method, url, headers, body }) => {
+  const fetch = recordingFetch((request) => {
+    const { method, url, headers, body } = request;
+    const security = securityResponse(state, request, { server: "12", zone: "zone-1" });
+    if (security !== undefined) return security;
     const { hostname, pathname, search } = new URL(url);
     if (hostname === "shop-cms.example.test") {
       if (state.cms === "down") throw new TypeError("fetch failed");
@@ -317,6 +326,9 @@ test("a commerce Site whose CMS, storefront, legal pages and media hold is ready
     "third-party-hosts",
     "upload",
     "wp-salts",
+    "db-grants",
+    "cms-proxied",
+    "login-rate-limit",
   ]) {
     assert.equal(byName[name]?.status, "ok", `${name}: ${byName[name]?.detail}`);
   }

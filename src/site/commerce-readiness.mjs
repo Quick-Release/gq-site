@@ -29,7 +29,8 @@
 //             Runtime to gate it, and the homepage loads nothing from a
 //             third-party host.
 //   media     `gq media check --upload`, as on a content Site.
-//   security  the CMS's WordPress keys and salts, as on a content Site.
+//   security  the CMS's keys and salts, its database user's grants and its
+//             edge (proxied, sign-in rate-limited), as on a content Site.
 //
 // Nothing creates an order, a customer or a sign-in. The cart probe leaves
 // what a visitor's first cart read leaves (an empty guest cart, whose handle
@@ -54,7 +55,7 @@ import {
   skipped,
   warn,
 } from "./readiness.mjs";
-import { saltsReadiness } from "./security.mjs";
+import { securityReadiness } from "./security.mjs";
 
 const TIMEOUT = 30_000;
 const PROXY_SECRET = "GETQUICK_STOREFRONT_PROXY_SECRET";
@@ -701,7 +702,7 @@ export async function commerceSiteReadiness({
     ...(await cmsCronReadiness({ ops, env, fetch })),
     ...(await storefrontReadiness({ origin: storefront, env, fetch, signIn: cms.signIn })),
     ...(await commerceConsentReadiness({ ops, env, fetch, origin: storefront, cmsOrigin })),
-    ...(await saltsReadiness({ ops, env, fetch })),
+    ...(await securityReadiness({ ops, env, fetch })),
   ];
   const media = await productionMediaReadiness({ ops, env, fetch, upload, now });
   return result([...checks, ...media.checks.map((check) => ({ area: "media", ...check }))]);

@@ -4,8 +4,10 @@
 // staging, which injects the Frontend's refresh token and event key, the Ploi
 // token, the media bucket's credentials and the CMS check user's application
 // password (a commerce Site's: the storefront's proxy secret and Turnstile's
-// names instead of the Frontend's); none is printed. It runs the media upload probe, which deletes
-// what it uploads; everything else is read-only. --local checks this
+// names instead of the Frontend's) and the read-only Cloudflare edge check
+// token; none is printed. It runs the media upload probe, which deletes
+// what it uploads, and a Ploi one-off script that lists the CMS database
+// user's grants; everything else is read-only. --local checks this
 // machine's CMS instead: a running DDEV isn't a ready CMS. Exits 1 when not
 // ready, so the result can gate a script. With --alert, a production check
 // whose security checks fail also posts them to the fleet's Discord webhook

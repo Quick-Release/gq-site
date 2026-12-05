@@ -46,6 +46,10 @@ For the optional, separate CMS GraphQL and automation identities, see
 [Cloudflare Access for the CMS](cms-access.md). A Site with headless forms
 that chose Turnstile keeps `TURNSTILE_SECRET_KEY` and `TURNSTILE_SITE_KEY` in
 staging; see [Headless Gravity Forms](forms.md#turnstile).
+`gq cloudflare cms-edge` stores `CLOUDFLARE_EDGE_CHECK_API_TOKEN` in staging:
+a read-only token (Zone Read, DNS Read and Zone WAF Read on the Site's zone)
+`gq site check` reads the CMS hostname's DNS records and the zone's
+rate-limiting rules with; see [Cloudflare provisioning](provisioning.md#cloudflare-provisioning-and-ci).
 
 ## GQ Platform `ops`: the GETQUICK CI App
 

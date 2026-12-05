@@ -377,7 +377,22 @@ A site shares four more kinds of file with the blueprint:
   raises the theme requirement to `^0.5.1`, and updates and commits
   `composer.lock` alongside `composer.json`.
   `deploy/ploi/admin.d/10-theme.sh`, which activates `getquick-theme`,
-  belongs to the CMS skeleton. A skeleton's files are written only with
+  belongs to the CMS skeleton. `getquick-theme` is the only theme a
+  skeleton installs: `apps/cms/config/application.php` makes it
+  `WP_DEFAULT_THEME`, so WordPress's installer activates it and WordPress
+  falls back to it, and the deploy requires it installed. A headless CMS
+  still needs an active theme (menu locations, `theme.json` styles for
+  WPGraphQL Blocks, the block editor's styles), and `getquick-theme` is it.
+  Earlier skeletons also installed core's `twentytwentyfive` as a
+  fallback; nothing reads it, so an existing Site may drop it, once
+  `gq site check` shows `getquick-theme` (or its child) active: delete the
+  `wp-theme/twentytwentyfive` line from `apps/cms/composer.json`, run
+  `pnpm cms:composer:update wp-theme/twentytwentyfive` to drop it from
+  `composer.lock`, remove `web/app/themes/twentytwentyfive` from
+  `apps/cms/pint.json`, add
+  `Config::define('WP_DEFAULT_THEME', 'getquick-theme');` to
+  `config/application.php`, commit, and release the CMS; its Composer install
+  deletes the theme from the server. A skeleton's files are written only with
   their app: while its directory is missing, so `gq sync` never adds files
   to an app the site already has.
 

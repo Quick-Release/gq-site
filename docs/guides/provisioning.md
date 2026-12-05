@@ -220,7 +220,27 @@ deploy activates them after `wordpress.plugins`. A deploy whose
 `composer.lock` lacks them fails before the database update and names the
 `pnpm cms:composer:update` to run. `gq site check` reads the Ploi site's
 `.env` for the WordPress keys and salts (`wp-salts`: each set, not
-`replace-me`, 32+ characters; values never shown).
+`replace-me`, 32+ characters; values never shown). It also lists the CMS
+database user's grants (`db-grants`) with a Ploi one-off script, run as the
+site's system user, that only runs `wp db query 'SHOW GRANTS FOR
+CURRENT_USER()'` and strips each grant to its privileges and target on the
+server, so no user, host or password hash leaves it. A global privilege
+(`SUPER`, `FILE`, anything on `*.*` but `USAGE`), one on another database,
+`PROXY` or `WITH GRANT OPTION` fails readiness; more than WordPress needs on
+its own database (`SELECT`, `INSERT`, `UPDATE`, `DELETE`, `CREATE`, `DROP`,
+`ALTER`, `INDEX`, plus the harmless `CREATE TEMPORARY TABLES`, `LOCK TABLES`,
+`REFERENCES`, `CREATE VIEW`, `SHOW VIEW`, `TRIGGER`), such as the
+`ALL PRIVILEGES` Ploi grants, only warns. To narrow it, as the server's MySQL
+root (the user and host are the ones `SHOW GRANTS` names there):
+
+```sql
+REVOKE ALL PRIVILEGES ON `<DB_NAME>`.* FROM '<DB_USER>'@'<host>';
+GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, ALTER, INDEX
+  ON `<DB_NAME>`.* TO '<DB_USER>'@'<host>';
+```
+
+Recreating the user from Ploi (`gq ploi provision`'s `database-credentials`
+step) gives it `ALL PRIVILEGES` again.
 
 The site's deploy script is the other half of the contract: it reads
 `$ARCHIVE_URL` and `$COMPOSER_AUTH`, deploys the paths in
@@ -340,6 +360,28 @@ read:
   were cached without the header. GQ Design itself stores font files with
   `Cache-Control: public, max-age=31536000, immutable`; other media keep
   theirs.
+- `cloudflare cms-edge`: the CMS's edge (gq-platform ADR 0017). With a
+  1-hour token (Zone Read, Zone Settings Read, DNS Write and Zone WAF Write on
+  `cloudflare.zoneId`, deleted after) it proxies (orange-clouds) the
+  `domains.admin` A/AAAA/CNAME records, and adds the zone's
+  `getquick-cms-login` rate-limiting rule: `/wp-login.php`,
+  `/wp/wp-login.php`, `/xmlrpc.php` and `/wp/xmlrpc.php`, counted per IP and
+  blocked when over (5 requests in 10 seconds, blocked 10 seconds, on a Free
+  zone, the most its plan allows; 10 a minute, blocked 10 minutes, on a paid
+  one). It then stores "CMS Edge Check" (Zone Read, DNS Read and Zone WAF Read
+  on the zone only) → `CLOUDFLARE_EDGE_CHECK_API_TOKEN`, which `gq site check`
+  reads the records and the rule with (`cms-proxied`, `login-rate-limit`). It
+  never creates a DNS record, refuses to proxy while the zone's SSL/TLS mode
+  is Off or Flexible (set Full (strict): Ploi's certificate keeps renewing
+  through the proxy), leaves a rule made by hand that already limits
+  `wp-login.php` alone, and refuses a `domains.admin` outside
+  `cloudflare.zoneName`, whose sign-in only gq-config's failed-login
+  throttling limits (`gq site check` warns). A Free zone has one
+  rate-limiting rule and a Pro zone two: Cloudflare's refusal is shown when
+  they are taken. Once the CMS is proxied, WordPress sees Cloudflare's
+  addresses as `REMOTE_ADDR` unless the server restores the visitor's from
+  `CF-Connecting-IP`; requests through the proxy carry at most 100 MB (Free
+  and Pro) and time out after 100 seconds.
 - `cloudflare ci`: "Artifacts" → `ARTIFACTS_API_TOKEN`, the `ci.backupBucket`
   bucket and "CI Backups R2" → `CI_BACKUP_R2_*`, "CI Deploy" →
   `CI_DEPLOY_API_TOKEN`, and the `artifacts` namespace and repository. The

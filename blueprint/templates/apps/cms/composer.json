@@ -66,8 +66,7 @@
     "wp-plugin/two-factor": "0.17.0",
     "wp-plugin/two-factor-provider-webauthn": "2.6.4",
     "wp-plugin/wp-graphql": "2.29.0",
-    "wp-plugin/wpgraphql-blocks": "2.2.0",
-    "wp-theme/twentytwentyfive": "1.5"
+    "wp-plugin/wpgraphql-blocks": "2.2.0"
   },
   "require-dev": {
     "dealerdirect/phpcodesniffer-composer-installer": "^1.0",
