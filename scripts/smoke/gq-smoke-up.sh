@@ -222,8 +222,9 @@ REPOSITORY=Quick-Release/gq-smoke
 SIGILLO_API=https://secrets.getquick.io
 SIGILLO_ORG=01M2V5A7MYQ1C4482Z3075JZ7C          # GETQUICK
 SIGILLO_PROJECT_NAME="GQ Smoke"
-# The shared GETQUICK Sigillo project, which holds the account-level secrets.
-SHARED_SIGILLO_PROJECT=01M32W12VJR8EDZKGZ4DJP5GK5
+# GQ Platform's Sigillo project, whose ops environment holds the fleet's shared
+# secrets (gq-platform ADR 0013), among them the Cloudflare token-manager token.
+SHARED_SIGILLO_PROJECT=01M5Z0QYDH1PPN7N3C4A7KZAXJ
 # The shared Ploi server, the shared Cloudflare account and the bnq.pt staging zone.
 PLOI_SERVER_ID=102329
 CF_ACCOUNT_ID=8f38791a8c37b182239af2a385ab3c31
@@ -272,8 +273,8 @@ find_sigillo_project() {
     /^ *name: "/ { name = $0; gsub(/^ *name: "|".*$/, "", name); if (name == want) print id }' | head -n1
 }
 
-# copy_secret NAME SHARED_ENV SITE_ENV pipes NAME from the shared GETQUICK
-# Sigillo project into the site's, never printing it; falls back to a hidden paste.
+# copy_secret NAME SHARED_ENV SITE_ENV pipes NAME from GQ Platform's Sigillo
+# project into the site's, never printing it; falls back to a hidden paste.
 copy_secret() {
   local name="$1" from="$2" to="$3" value=""
   if has_secret "$to" "$name"; then
@@ -282,7 +283,7 @@ copy_secret() {
   fi
   value=$(sig secrets get "$name" -p "$SHARED_SIGILLO_PROJECT" --env "$from" --raw --force 2>/dev/null) || value=""
   if [[ -z "$value" ]]; then
-    warn "Couldn't read $name from the shared GETQUICK Sigillo project ($from)."
+    warn "Couldn't read $name from GQ Platform's Sigillo project ($from)."
     ask_secret value "Paste $name instead:"
   fi
   [[ -n "$value" ]] || { warn "No value for $name; stopping."; exit 1; }
@@ -550,8 +551,9 @@ pause
 
 # ── 6 ─────────────────────────────────────────────────────────────────────
 stage "Shared secrets"
-say "Two account-level secrets come from the shared GETQUICK Sigillo project, piped straight into"
-say "$PROJECT's (never printed): the Cloudflare token-manager token and the Ploi API token."
+say "The Cloudflare token-manager token comes from GQ Platform's Sigillo project (ops), piped"
+say "straight into $PROJECT's (never printed). GQ Platform holds no Ploi API token: when asked,"
+say "paste PLOI_API_TOKEN from an existing Site's Sigillo staging environment (hidden input)."
 copy_secret CLOUDFLARE_TOKEN_MANAGER_API_TOKEN ops operations
 copy_secret PLOI_API_TOKEN staging staging
 pause

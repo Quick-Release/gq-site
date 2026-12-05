@@ -62,6 +62,23 @@ const PREPARED = Object.freeze({
   failedEvents: 0,
 });
 
+// The CMS's WordPress keys and salts, as gq ploi provision generates them:
+// random, 64 characters each (only names and lengths are ever reported).
+const WP_SALTS = Object.freeze(
+  Object.fromEntries(
+    [
+      "AUTH_KEY",
+      "SECURE_AUTH_KEY",
+      "LOGGED_IN_KEY",
+      "NONCE_KEY",
+      "AUTH_SALT",
+      "SECURE_AUTH_SALT",
+      "LOGGED_IN_SALT",
+      "NONCE_SALT",
+    ].map((name, index) => [name, `salt${index}-${"0123456789abcdef".repeat(4)}`.slice(0, 64)]),
+  ),
+);
+
 // What `gq ploi provision`, `gq ploi media`, `gq ploi fonts` and `gq ploi events` leave in the
 // Ploi site's .env.
 const CMS_ENV = [
@@ -74,6 +91,7 @@ const CMS_ENV = [
   "S3_UPLOADS_ENDPOINT='https://account-1.r2.cloudflarestorage.com'",
   "S3_UPLOADS_BUCKET_URL='https://media.example.test'",
   "GETQUICK_GOOGLE_FONTS_API_KEY='google-fonts-key-value'",
+  ...Object.entries(WP_SALTS).map(([name, value]) => `${name}='${value}'`),
 ];
 
 // GQ Config's public Legal Contract for one language (LEGAL-1): its
@@ -133,6 +151,8 @@ function world(overrides = {}) {
     bucket: new Map(),
     attachments: new Map(),
     nextId: 100,
+    alerts: [],
+    webhookStatus: 204,
     ...overrides,
   };
 
@@ -278,6 +298,11 @@ function world(overrides = {}) {
         return { data: state.crontabs };
       }
     }
+    if (hostname === "discord.com") {
+      // The fleet's security webhook (gq site check --alert).
+      state.alerts.push({ url, body: JSON.parse(body) });
+      return new Response(null, { status: state.webhookStatus });
+    }
     if (hostname === "account-1.r2.cloudflarestorage.com") {
       if (!headers.authorization?.includes(`Credential=${SECRETS.S3_UPLOADS_KEY}/`)) {
         return new Response(null, { status: 403 });
@@ -334,12 +359,13 @@ test("a provisioned, prepared and reconciled Site with independent media is read
     "consent-runtime",
     "third-party-hosts",
     "upload",
+    "wp-salts",
   ]) {
     assert.equal(byName[name]?.status, "ok", `${name}: ${byName[name]?.detail}`);
   }
   assert.deepEqual(
     [...new Set(report.checks.map(({ area }) => area))],
-    ["cms", "frontend", "delivery", "consent", "media"],
+    ["cms", "frontend", "delivery", "consent", "security", "media"],
   );
 });
 
@@ -356,11 +382,12 @@ test("the report never shows a secret, and the text report groups the checks", a
     "Event delivery:",
     "Consent and legal pages:",
     "Independent media:",
+    "Security:",
   ]) {
     assert.ok(result.stdout.includes(`\n${heading}\n`), heading);
   }
   assert.match(result.stdout, /^Ready: published content is served from the publication store/mu);
-  for (const value of Object.values(SECRETS)) {
+  for (const value of [...Object.values(SECRETS), ...Object.values(WP_SALTS)]) {
     assert.ok(!result.stdout.includes(value), "a secret value is never printed");
   }
 });
@@ -1082,4 +1109,156 @@ test("--local and --url can't be combined", async () => {
   const result = await fixture.run(["site", "check", "--local", "--url", "https://x.example"]);
   assert.equal(result.code, 1);
   assert.match(result.stderr, /Pick one/u);
+});
+
+// --- security ------------------------------------------------------------------
+
+test("weak, placeholder or missing WordPress keys and salts fail by name and length only", async () => {
+  const weak = { ...WP_SALTS, AUTH_KEY: "replace-me", NONCE_SALT: "short-salt-value" };
+  delete weak.LOGGED_IN_KEY;
+  const cmsEnv = `${[
+    ...CMS_ENV.filter((line) => !Object.hasOwn(WP_SALTS, line.split("=")[0])),
+    ...Object.entries(weak).map(([name, value]) => `${name}='${value}'`),
+  ].join("\n")}\n`;
+  const fixture = await createFixtureSite({ ops: OPS });
+  const { fetch } = world({ cmsEnv });
+
+  const json = await fixture.run(["site", "check", "--json"], { env: SECRETS, fetch });
+  const salts = JSON.parse(json.stdout).checks.find(({ name }) => name === "wp-salts");
+  assert.equal(json.code, 1);
+  assert.equal(salts.area, "security");
+  assert.equal(salts.status, "not-ready");
+  assert.equal(
+    salts.detail,
+    "AUTH_KEY is still the template's placeholder; LOGGED_IN_KEY is missing; NONCE_SALT has 16 characters (values not shown)",
+  );
+  assert.match(salts.action, /32 or more characters/u);
+
+  const text = await fixture.run(["site", "check"], {
+    env: SECRETS,
+    fetch: world({ cmsEnv }).fetch,
+  });
+  assert.match(text.stdout, /\nSecurity:\n {2}✗ wp-salts: AUTH_KEY is still/u);
+  for (const value of Object.values(weak)) {
+    assert.ok(!`${json.stdout}${text.stdout}${text.stderr}`.includes(value), value);
+  }
+});
+
+test("without the Ploi token the keys and salts can't be checked, so the Site isn't ready", async () => {
+  const env = { ...SECRETS };
+  delete env.PLOI_API_TOKEN;
+  const { code, byName } = await check({}, { env });
+
+  assert.equal(code, 1);
+  assert.equal(byName["wp-salts"].status, "not-ready");
+  assert.match(byName["wp-salts"].detail, /can't be read without PLOI_API_TOKEN/u);
+});
+
+const SIGILLO = Object.freeze({
+  apiUrl: "https://secrets.example.test",
+  projectId: "PROJECT123",
+  environments: { local: "dev", staging: "staging" },
+});
+const WEBHOOK = "https://discord.com/api/webhooks/123456789012345678/fixture-webhook-token_0123";
+
+// gq site check --alert in a Site with Sigillo, whose GQ Platform ops gives
+// the webhook `webhook` (none when null; `failing` makes the read fail).
+async function alertCheck(overrides = {}, { webhook = WEBHOOK, failing = false, argv = [] } = {}) {
+  const fixture = await createFixtureSite({
+    ops: { ...OPS, sigillo: SIGILLO },
+    files: {
+      "package.json": `${JSON.stringify({ devDependencies: { sigillo: "0.13.0" } })}\n`,
+      "node_modules/.bin/sigillo": "#!/bin/sh\n",
+    },
+  });
+  const { fetch, state } = world(overrides);
+  const exec = recordingExec(({ args }) => {
+    if (failing) return { code: 1, stderr: `denied for ${WEBHOOK}` };
+    if (args[0] === "secrets" && args[1] === "get")
+      return { stdout: webhook ? `${webhook}\n` : "" };
+    return { stdout: "" };
+  });
+  const result = await fixture.run(["site", "check", "--alert", ...argv], {
+    env: SECRETS,
+    fetch,
+    exec,
+  });
+  return { ...result, state, exec };
+}
+
+const BROKEN_SALTS = `${CMS_ENV.filter((line) => !line.startsWith("AUTH_KEY=")).join("\n")}\n`;
+
+test("--alert posts failed security checks to the fleet's Discord webhook, read from GQ Platform ops", async () => {
+  const { code, stdout, stderr, state, exec } = await alertCheck({ cmsEnv: BROKEN_SALTS });
+
+  assert.equal(code, 1);
+  // Read at use from GQ Platform ops, never the Site's project.
+  const reads = exec.calls.filter(({ args }) => args[0] === "secrets" && args[1] === "get");
+  assert.deepEqual(
+    reads.map(({ args }) => args),
+    [
+      [
+        "secrets",
+        "get",
+        "GQ_SECURITY_DISCORD_WEBHOOK_URL",
+        "--api-url",
+        SIGILLO.apiUrl,
+        "--project",
+        "01M5Z0QYDH1PPN7N3C4A7KZAXJ",
+        "--env",
+        "ops",
+        "--raw",
+        "--force",
+      ],
+    ],
+  );
+  assert.equal(state.alerts.length, 1);
+  assert.equal(state.alerts[0].url, WEBHOOK);
+  const { content, allowed_mentions: mentions } = state.alerts[0].body;
+  assert.match(content, /^\*\*Security check failed: fixture \(admin\.example\.test\)\*\*$/mu);
+  assert.match(content, /^- wp-salts: AUTH_KEY is missing \(values not shown\)$/mu);
+  assert.deepEqual(mentions, { parse: [] });
+  assert.match(stderr, /sent the failed security checks/u);
+  // Neither the webhook nor a salt is ever printed or sent.
+  assert.ok(!`${stdout}${stderr}`.includes(WEBHOOK));
+  for (const value of Object.values(WP_SALTS)) assert.ok(!content.includes(value));
+});
+
+test("--alert sends nothing, and reads no webhook, when the security checks pass", async () => {
+  const { code, state, exec } = await alertCheck();
+
+  assert.equal(code, 0);
+  assert.deepEqual(state.alerts, []);
+  assert.deepEqual(exec.calls, []);
+});
+
+test("an alert that can't be sent is reported without the URL, and the check still fails", async () => {
+  for (const [options, overrides, reason] of [
+    [{ webhook: null }, {}, /has no GQ_SECURITY_DISCORD_WEBHOOK_URL/u],
+    [
+      { failing: true },
+      {},
+      /GQ_SECURITY_DISCORD_WEBHOOK_URL couldn't be read from GQ Platform ops/u,
+    ],
+    [{ webhook: "https://example.test/hook?token=abc" }, {}, /isn't a Discord webhook URL/u],
+    [{}, { webhookStatus: 404 }, /Discord answered HTTP 404/u],
+  ]) {
+    const { code, stderr, state } = await alertCheck(
+      { cmsEnv: BROKEN_SALTS, ...overrides },
+      options,
+    );
+    assert.equal(code, 1);
+    assert.match(stderr, /^gq: the security alert wasn't sent: /mu);
+    assert.match(stderr, reason);
+    assert.ok(!stderr.includes(WEBHOOK) && !stderr.includes("token=abc"), stderr);
+    assert.equal(state.alerts.length, overrides.webhookStatus === undefined ? 0 : 1);
+  }
+});
+
+test("--alert is production's: --local refuses it", async () => {
+  const fixture = await createFixtureSite({ ops: OPS });
+  const result = await fixture.run(["site", "check", "--local", "--alert"], { env: SECRETS });
+
+  assert.equal(result.code, 1);
+  assert.match(result.stderr, /--alert reports production's security checks/u);
 });

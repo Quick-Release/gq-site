@@ -36,7 +36,15 @@ test("existing sites gain managed patch files while retaining their site-owned C
   const site = await createFixtureSite({ files: { "apps/cms/composer.json": composer } });
   const synced = await site.run(["sync"]);
   assert.equal(synced.code, 0, synced.stderr);
-  assert.equal(await readSite(site.root, "apps/cms/composer.json"), composer);
+  // gq sync adds only the fleet's security plugin pins (managed keys).
+  assert.deepEqual(JSON.parse(await readSite(site.root, "apps/cms/composer.json")), {
+    scripts: { "site-check": "echo kept" },
+    require: {
+      "wp-plugin/two-factor": "0.17.0",
+      "wp-plugin/two-factor-provider-webauthn": "2.6.4",
+      "wp-plugin/wpgraphql-blocks": "2.2.0",
+    },
+  });
   for (const file of [runner, patchPath]) {
     assert.equal(
       await readSite(site.root, `apps/cms/${file}`),

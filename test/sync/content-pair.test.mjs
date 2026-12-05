@@ -56,7 +56,12 @@ test("gq new wires a Site to the pinned pair: keys, routes, migrations and ident
   assert.equal((await readJson(root, FRONTEND_PACKAGE)).dependencies["@getquick/content"], "0.7.0");
 
   const lock = await readJson(root, "gq.lock.json");
-  assert.deepEqual(lock.keys[COMPOSER], { "require.getquick/gq-content": hash('"0.7.0"') });
+  assert.deepEqual(lock.keys[COMPOSER], {
+    "require.getquick/gq-content": hash('"0.7.0"'),
+    // The fleet's security plugins, which every Site's composer.json pins.
+    "require.wp-plugin/two-factor": hash('"0.17.0"'),
+    "require.wp-plugin/two-factor-provider-webauthn": hash('"2.6.4"'),
+  });
   assert.deepEqual(lock.keys[FRONTEND_PACKAGE], {
     "dependencies.@getquick/content": hash('"0.7.0"'),
   });
@@ -208,7 +213,11 @@ test("a Site generated before the pair keeps its copied runtime through gq sync"
   }
   assert.ok(!(await readFile(join(root, COMPOSER), "utf8")).includes("gq-content"));
   const lock = await readJson(root, "gq.lock.json");
-  assert.equal(lock.keys[COMPOSER], undefined);
+  // Only the security plugin pins, which every Site gets, are managed there.
+  assert.deepEqual(Object.keys(lock.keys[COMPOSER]), [
+    "require.wp-plugin/two-factor",
+    "require.wp-plugin/two-factor-provider-webauthn",
+  ]);
   assert.equal(lock.keys[FRONTEND_PACKAGE], undefined);
   for (const route of ROUTES) assert.equal(lock.files[route], undefined, route);
   const check = await run(["sync", "--check"]);

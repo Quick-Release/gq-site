@@ -13,6 +13,9 @@ import { deploy, recordingExtension } from "../support/deploy-script.mjs";
 import { hash, newSite, readSite } from "../support/generated-site.mjs";
 
 const PLUGINS = ["getquick-design", "acme-blocks", "wp-graphql"];
+// The fleet's security plugins, which every deploy activates after
+// gq.ops.json's, whatever it lists.
+const SECURITY_PLUGINS = ["two-factor", "two-factor-provider-webauthn"];
 
 const ACME = {
   schemaVersion: 1,
@@ -53,19 +56,58 @@ test("full and Composer-only deploys verify dependency patches before activation
   }
 });
 
-test("the deploy script activates exactly the plugins gq.ops.json lists, in order", async () => {
+test("the deploy script activates the plugins gq.ops.json lists, in order, then the security plugins", async () => {
   const result = await deploy(await generatedScript());
 
   assert.equal(result.code, 0, result.output);
   assert.deepEqual(
     wpCalls(result.calls, "plugin activate").map(([, , , plugin]) => plugin),
-    PLUGINS,
+    [...PLUGINS, ...SECURITY_PLUGINS],
   );
   assert.deepEqual(
     wpCalls(result.calls, "plugin is-installed").map(([, , , plugin]) => plugin),
-    PLUGINS,
+    [...PLUGINS, ...SECURITY_PLUGINS],
   );
   assert.match(result.stdout, /^ACME_SHOP_DEPLOY_STATUS=success SHA=0123abcd$/mu);
+});
+
+test("a security plugin Composer didn't install fails the deploy before update-db, saying how to fix it", async () => {
+  const script = await generatedScript();
+  const result = await deploy(script, {
+    failing: ["plugin is-installed two-factor-provider-webauthn"],
+  });
+
+  assert.equal(result.code, 1, result.output);
+  assert.match(
+    result.stderr,
+    /^Expected plugin two-factor-provider-webauthn to be installed by Composer in apps\/cms: .*pnpm cms:composer:update wp-plugin\/two-factor wp-plugin\/two-factor-provider-webauthn, commit apps\/cms\/composer\.json and composer\.lock/mu,
+  );
+  assert.deepEqual(
+    wpCalls(result.calls, "plugin activate").map(([, , , plugin]) => plugin),
+    [...PLUGINS, "two-factor"],
+  );
+  assert.deepEqual(wpCalls(result.calls, "core update-db"), []);
+  assert.match(result.output, /DEPLOY_STATUS=failed/u);
+});
+
+test("every Composer install removes core's readme, licence and sample config", async () => {
+  const script = await generatedScript();
+  const core = ["readme.html", "license.txt", "wp-config-sample.php"];
+  for (const composerOnly of [false, true]) {
+    const result = await deploy(script, {
+      composerOnly,
+      siteFiles: Object.fromEntries(
+        [...core, "wp-load.php", "index.php"].map((file) => [`apps/cms/web/wp/${file}`, "<?php\n"]),
+      ),
+    });
+    assert.equal(result.code, 0, result.output);
+    for (const file of core) {
+      await assert.rejects(access(join(result.site, "apps/cms/web/wp", file)), { code: "ENOENT" });
+    }
+    for (const file of ["wp-load.php", "index.php"]) {
+      await access(join(result.site, "apps/cms/web/wp", file));
+    }
+  }
 });
 
 test("the deploy checks gq-config through its unchanged must-use plugin version constant", async () => {
@@ -266,7 +308,7 @@ test("gq new writes the deploy script and the deploy extension directory", async
   const { plugins } = JSON.parse(await readSite(site.root, "gq.ops.json")).wordpress;
   assert.deepEqual(
     wpCalls(result.calls, "plugin activate").map(([, , , plugin]) => plugin),
-    plugins,
+    [...plugins, ...SECURITY_PLUGINS],
   );
   assert.deepEqual(wpCalls(result.calls, "theme activate"), [
     ["wp", "theme", "activate", "getquick-theme"],
@@ -292,7 +334,7 @@ test("listing a plugin in gq.ops.json makes gq sync add it to the deploy script"
   const result = await deploy(script);
   assert.deepEqual(
     wpCalls(result.calls, "plugin activate").map(([, , , plugin]) => plugin),
-    ["wp-graphql", "acme-blocks"],
+    ["wp-graphql", "acme-blocks", ...SECURITY_PLUGINS],
   );
 });
 

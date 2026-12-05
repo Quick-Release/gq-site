@@ -48,7 +48,8 @@ const LOCALE_HINT = "a WordPress locale, like en_US, pt_PT or pt_PT_ao90";
 const PROJECT_PATTERN = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/u;
 
 // The plugins each variant's CMS skeleton composer.json installs, in the
-// order its deploy activates them. GQ eCommerce needs GQ Design and
+// order its deploy activates them (and then, on every Site, the fleet's
+// security plugins: src/sync/security-plugins.mjs). GQ eCommerce needs GQ Design and
 // WooCommerce active first; the storefront reads the Store API and WordPress
 // REST, so a commerce CMS has no WPGraphQL.
 const PLUGINS = {

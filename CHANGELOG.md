@@ -3,6 +3,45 @@
 All notable changes to `@getquick/site` are recorded here. Versions follow
 [Semantic Versioning](https://semver.org/); each release is tagged `v<version>`.
 
+## Unreleased
+
+- **Every Site installs and activates Two Factor and its WebAuthn provider**
+  (`wp-plugin/two-factor` 0.17.0, `wp-plugin/two-factor-provider-webauthn`
+  2.6.4, from `repo.wp-packages.org`), content and commerce alike. Both CMS
+  skeletons pin them, and `gq sync` sets the pins as managed keys of every
+  Site's `apps/cms/composer.json`, beside the content pair's pin where a Site
+  has it. `deploy/ploi/admin.sh` activates both after `wordpress.plugins` on
+  every deploy, and fails before the database update, saying what to run,
+  when Composer didn't install one. Requiring two factors for privileged
+  roles comes with GQ Config. Existing Sites: bump `@getquick/site`, run
+  `gq sync`, then
+  `pnpm cms:composer:update wp-plugin/two-factor wp-plugin/two-factor-provider-webauthn`,
+  commit `apps/cms/composer.json` and `composer.lock`, and release the CMS.
+  A Site that already pins either at another version has an edit `gq sync`
+  refuses to overwrite: set the blueprint's version first.
+- **`gq site check` checks the CMS's WordPress keys and salts** (a new
+  Security area, `wp-salts`, on content and commerce Sites). It reads the
+  Ploi site's `.env` with `PLOI_API_TOKEN`, and a key or salt that is
+  missing, still `replace-me` or shorter than 32 characters fails readiness,
+  reported by name and length, never by value.
+- **`gq site check --alert`** posts the failed security checks to the fleet's
+  Discord channel. The webhook URL is `GQ_SECURITY_DISCORD_WEBHOOK_URL` in
+  GQ Platform `ops`, read at use with the operator's Sigillo login only when
+  there is something to send, and never printed
+  ([secrets](docs/guides/secrets.md#gq-platform-ops-the-security-alert-webhook)).
+  An alert that can't be sent is reported on stderr, and the check still exits 1.
+- **New CMS skeletons define `FORCE_SSL_ADMIN`** outside `development`, so
+  sign-in and the admin are HTTPS only. `apps/cms/config/application.php`
+  is a Site's own once created: an existing Site adds the same three lines
+  itself.
+- **The CMS deploy removes core's `readme.html`, `license.txt` and
+  `wp-config-sample.php`** after every Composer install, full or
+  Composer-only. Core only changes through a deploy (`DISALLOW_FILE_MODS`).
+  Sites get it with `gq sync` and their next CMS release.
+- The smoke wizard (`scripts/smoke/gq-smoke-up.sh`) reads the Cloudflare
+  token-manager token from GQ Platform's Sigillo project (`ops`); a Ploi API
+  token is pasted from an existing Site's Sigillo staging.
+
 ## 0.45.2 — 2026-11-29
 
 - New content and commerce CMS scaffolds pin Safe SVG 2.5.2, Simple History
@@ -208,8 +247,8 @@ operator script.
   `legaciti-dashboard-infra` (legaciti), `GQSupportWorker` (gq-support),
   `gq-games-api`, `EkisStorefront` and `EkisDocs` (Ekis), `NomiaWeb`,
   `NomiaDocs` and `NomiaInfrastructure` (bioeconomia.pt), `CesamAstro`
-  (cesam-astro) and `LombardiFrontend` (Lombardi, archived). After the window
-  none of them can plan or deploy, while their resources keep serving. Each
+  (cesam-astro) and a former client Site's archived Frontend stack. After the
+  window none of them can plan or deploy, while their resources keep serving. Each
   moves to beta.85+ in its own repository when it next needs a deploy.
   nomia-bnq doesn't use bioeconomia.pt's `nomia-media` and `nomia-db-backups`
   buckets.

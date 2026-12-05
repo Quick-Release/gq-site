@@ -5,7 +5,7 @@
   "variant": "content",
   "sigillo": {
     "apiUrl": "https://secrets.getquick.io",
-    "projectId": "01M32W12VJR8EDZKGZ4DJP5GK5",
+    "projectId": "01M0000000FAKE000000000000",
     "environments": {
       "local": "dev",
       "operations": "ops",
