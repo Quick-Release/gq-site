@@ -277,6 +277,12 @@ export const manifestSchema = z
         database: z.string().optional(),
         envTemplate: z.string().optional(),
         deployScript: z.string().optional(),
+        stage: z
+          .enum(["staging", "production"])
+          .describe(
+            "The stage of the CMS on this Ploi site: the one gq telemetry ploi delivers. Left out, production. Its .env's WP_ENVIRONMENT_TYPE (or WP_ENV) must name the same stage.",
+          )
+          .optional(),
       })
       .optional(),
     wordpress: z

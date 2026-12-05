@@ -788,7 +788,7 @@ test("telemetry ploi refuses a receiver URL that isn't a bare HTTPS origin", asy
 
 // --- Pre-merge review (#204) -------------------------------------------------
 
-test("telemetry ploi refuses staging: the Site's one Ploi CMS is its production CMS", async () => {
+test("telemetry ploi delivers production only by default: a stage other than ploi.stage is refused, before the registry or Ploi", async () => {
   const fixture = await site();
   const sigillo = fakeSigillo();
   const registry = fakeRegistry({ ploiEnv: PLOI_ENV });
@@ -806,10 +806,102 @@ test("telemetry ploi refuses staging: the Site's one Ploi CMS is its production 
   assert.equal(result.code, 1);
   assert.match(
     result.stderr,
-    /gq\.ops\.json's Ploi site is fixture-site's production CMS: gq telemetry ploi delivers production only/u,
+    /gq\.ops\.json's Ploi site is fixture-site's production CMS \(ploi\.stage\), so gq telemetry ploi delivers production only, not staging/u,
   );
   assert.equal(registry.fetch.requests.length, before, "nothing reaches the registry or Ploi");
   assert.equal(registry.ploi.env, PLOI_ENV);
+});
+
+const STAGING_OPS = Object.freeze({ ...OPS, ploi: { ...OPS.ploi, stage: "staging" } });
+const STAGING_PLOI_ENV = "DB_NAME='fixture'\nWP_ENV='staging'\nWP_ENVIRONMENT_TYPE='staging'\n";
+
+test("telemetry ploi delivers staging's credential, from Sigillo stage, when ploi.stage is staging", async () => {
+  const fixture = await site({ ops: STAGING_OPS });
+  const sigillo = fakeSigillo();
+  const registry = fakeRegistry({ ploiEnv: STAGING_PLOI_ENV });
+  const run = (argv) =>
+    fixture.run(argv, {
+      env: { PLOI_API_TOKEN: "ploi-secret" },
+      fetch: registry.fetch,
+      exec: sigillo,
+    });
+  assert.equal((await run(["telemetry", "provision", "staging"])).code, 0);
+  assert.equal((await run(["telemetry", "provision", "production"])).code, 0);
+  const seed = sigillo.secrets("stage").get(PRIVATE_KEY);
+
+  const dryRun = await run(["telemetry", "ploi", "staging", "--dry-run"]);
+  assert.equal(dryRun.code, 0, dryRun.stderr);
+  assert.equal(registry.ploi.env, STAGING_PLOI_ENV);
+
+  const result = await run(["telemetry", "ploi", "staging"]);
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(
+    registry.ploi.env,
+    STAGING_PLOI_ENV +
+      `${PRIVATE_KEY}='${seed}'\n` +
+      `${KEY_ID}='${keyIdOfSeed(seed)}'\n` +
+      `GQ_TELEMETRY_SITE_ID='fixture-site'\n` +
+      `GQ_TELEMETRY_URL='${RECEIVER_URL}'\n`,
+  );
+  assertNeverShown(result, sigillo, seed);
+  assert.ok(
+    !registry.ploi.env.includes(sigillo.secrets("prod").get(PRIVATE_KEY)),
+    "production's key never reaches the staging CMS",
+  );
+
+  const production = await run(["telemetry", "ploi", "production"]);
+  assert.equal(production.code, 1);
+  assert.match(
+    production.stderr,
+    /fixture-site's staging CMS \(ploi\.stage\), so gq telemetry ploi delivers staging only, not production/u,
+  );
+});
+
+test("telemetry ploi gives no key to a CMS whose WordPress stage isn't the stage, and never sets it; clearing still goes ahead", async () => {
+  // WP_ENVIRONMENT_TYPE wins over WP_ENV, as Bedrock reads them.
+  const mismatched = "DB_NAME='fixture'\nWP_ENV='staging'\nWP_ENVIRONMENT_TYPE='production'\n";
+  const fixture = await site({ ops: STAGING_OPS });
+  const sigillo = fakeSigillo();
+  const registry = fakeRegistry({ ploiEnv: mismatched });
+  const run = (argv) =>
+    fixture.run(argv, {
+      env: { PLOI_API_TOKEN: "ploi-secret" },
+      fetch: registry.fetch,
+      exec: sigillo,
+    });
+  assert.equal((await run(["telemetry", "provision", "staging"])).code, 0);
+
+  for (const dryRun of [true, false]) {
+    const result = await run(["telemetry", "ploi", "staging", ...(dryRun ? ["--dry-run"] : [])]);
+    assert.equal(result.code, 1);
+    assert.match(
+      result.stderr,
+      /The Ploi \.env's WordPress stage is production \(WP_ENVIRONMENT_TYPE, or WP_ENV\), not staging/u,
+    );
+    assertNeverShown(result, sigillo, sigillo.secrets("stage").get(PRIVATE_KEY));
+  }
+  assert.equal(registry.ploi.env, mismatched, "the .env, and its stage, are left as they are");
+
+  // No WP_ENVIRONMENT_TYPE or WP_ENV: Bedrock's production.
+  registry.ploi.env = PLOI_ENV;
+  const unset = await run(["telemetry", "ploi", "staging"]);
+  assert.equal(unset.code, 1);
+  assert.match(unset.stderr, /WordPress stage is production/u);
+
+  // A value that isn't a stage is never repeated.
+  registry.ploi.env = "DB_NAME='fixture'\nWP_ENVIRONMENT_TYPE='not-a-stage-value'\n";
+  const unknown = await run(["telemetry", "ploi", "staging"]);
+  assert.equal(unknown.code, 1);
+  assert.match(unknown.stderr, /WordPress stage is something else/u);
+  assert.doesNotMatch(unknown.stderr, /not-a-stage-value/u);
+
+  // Switched off, the CMS is cleared whatever its stage: it then sends nothing.
+  registry.ploi.env = mismatched;
+  assert.equal((await run(["telemetry", "off", "staging"])).code, 0);
+  const cleared = await run(["telemetry", "ploi", "staging"]);
+  assert.equal(cleared.code, 0, cleared.stderr);
+  assert.match(registry.ploi.env, /^GQ_TELEMETRY_DISABLED='1'$/mu);
+  assert.match(registry.ploi.env, /^WP_ENVIRONMENT_TYPE='production'$/mu);
 });
 
 test("the registry's address and token come from one source: never GQ Platform ops' token with a Site's address", async () => {

@@ -7,20 +7,21 @@
 // - revoke, off, on: the stage's key or status in the registry.
 // - status: the registry's record against the key ID derived from the
 //   private key Sigillo keeps.
-// - ploi: production's credential and collector settings into the Ploi
-//   site's .env (the Site's one CMS, its production CMS).
+// - ploi: the stage's credential and collector settings into the Ploi site's
+//   .env, for the stage gq.ops.json `ploi.stage` names (production when left
+//   out).
 //
 // The Site ID is gq.ops.json `project`.
 //
 //   gq telemetry provision | rotate | revoke <staging|production>
 //   gq telemetry off | on <staging|production>
 //   gq telemetry status <staging|production> [--json]
-//   gq telemetry ploi production [--dry-run]
+//   gq telemetry ploi <staging|production> [--dry-run]
 
 import { printValue } from "../cli/output.mjs";
 import { registerSecret } from "../cli/secret-output.mjs";
 import { createReporter } from "../cli/reporter.mjs";
-import { applyEnv, hasAssignment, isParseableDotenv } from "../dotenv-text.mjs";
+import { applyEnv, hasAssignment, isParseableDotenv, parseDotenv } from "../dotenv-text.mjs";
 import { createPloiServerClient, ploiEnvText, UNREADABLE_ENV } from "../ploi/server-client.mjs";
 import { sigilloSecrets } from "../sigillo/client.mjs";
 import {
@@ -48,7 +49,7 @@ const TELEMETRY_COMMANDS = new Map([
   ["off", ["gq telemetry off <staging|production>", [], runSwitch("off")]],
   ["on", ["gq telemetry on <staging|production>", [], runSwitch("active")]],
   ["status", ["gq telemetry status <staging|production>", [], runStatus]],
-  ["ploi", ["gq telemetry ploi production [--dry-run]", ["dryRun"], runPloi]],
+  ["ploi", ["gq telemetry ploi <staging|production> [--dry-run]", ["dryRun"], runPloi]],
 ]);
 
 export const TELEMETRY_USAGE = [...TELEMETRY_COMMANDS.values()].map(([usage]) => usage);
@@ -176,7 +177,7 @@ function runSwitch(status) {
         status === "off"
           ? `${siteId} ${stage} is switched off: the receiver rejects its snapshots. Its key is kept.`
           : `${siteId} ${stage} is switched on.`
-      }${stage === "production" ? " To switch the CMS itself, run gq sigillo run staging -- gq telemetry ploi production, then a CMS release." : ""}`,
+      }${stage === ploiStage(context.config) ? ` To switch the CMS itself, run gq sigillo run staging -- gq telemetry ploi ${stage}, then a CMS release.` : ""}`,
     );
     return 0;
   };
@@ -241,15 +242,19 @@ async function readPrivateKey(secrets) {
 // - the Site's own off switch, mirroring the stage's registry status: set while
 //   it is off, emptied once it is on again.
 //
-// gq.ops.json names one Ploi site, the Site's production CMS, so only
-// production is delivered. Never takes the credential from the command's
-// environment: under `gq sigillo run staging` that is staging's. The next CMS
-// release copies the .env into the CMS. Idempotent.
+// gq.ops.json names one Ploi site, whose CMS is one stage, `ploi.stage`
+// (production when left out); only that stage is delivered. A credential goes
+// only to a CMS whose own WordPress stage is that stage too, since gq-config
+// signs snapshots with it: gq never sets it, that's the Site's decision.
+// Never takes the credential from the command's environment: under `gq sigillo
+// run staging` that is staging's, whatever the stage. The next CMS release
+// copies the .env into the CMS. Idempotent.
 async function runPloi({ context, parsed, env, exec, fetch, io, interactive, stage, siteId }) {
   const ops = context.config;
-  if (stage !== "production") {
+  const cmsStage = ploiStage(ops);
+  if (stage !== cmsStage) {
     throw new Error(
-      `gq.ops.json's Ploi site is ${siteId}'s production CMS: gq telemetry ploi delivers production only. A staging CMS isn't one gq manages.`,
+      `gq.ops.json's Ploi site is ${siteId}'s ${cmsStage} CMS (ploi.stage), so gq telemetry ploi delivers ${cmsStage} only, not ${stage}.`,
     );
   }
   if (!ops.ploi?.siteId) throw new Error("gq.ops.json ploi.siteId is required.");
@@ -287,6 +292,18 @@ async function runPloi({ context, parsed, env, exec, fetch, io, interactive, sta
   }
   // Never written over: text that isn't a .env (an error, "Permission denied").
   if (!isParseableDotenv(current)) throw new Error(UNREADABLE_ENV);
+  // A key the CMS would sign with another stage is one the receiver rejects.
+  // Clearing sends nothing, so it goes ahead whatever the CMS's stage.
+  const wordpressStage = wordpressStageOf(current);
+  if (!clearing && wordpressStage !== stage) {
+    // Only a known stage's name is repeated: the .env's other text isn't shown.
+    const named = /^(local|development|staging|production)$/u.test(wordpressStage)
+      ? wordpressStage
+      : "something else";
+    throw new Error(
+      `The Ploi .env's WordPress stage is ${named} (WP_ENVIRONMENT_TYPE, or WP_ENV), not ${stage}: its CMS would sign ${stage}'s snapshots as another stage, so nothing was changed. Setting the CMS's stage is the Site's decision; once its .env says ${stage}, re-run.`,
+    );
+  }
   const lines = clearing
     ? {
         ...emptied(current, [TELEMETRY_PRIVATE_KEY, TELEMETRY_KEY_ID]),
@@ -329,7 +346,20 @@ async function runPloi({ context, parsed, env, exec, fetch, io, interactive, sta
   return 0;
 }
 
-// What a CMS that may send gets: production's private key from Sigillo, its
+// The stage of the CMS on gq.ops.json's Ploi site.
+function ploiStage(ops) {
+  return ops.ploi?.stage ?? "production";
+}
+
+// The WordPress stage the CMS's .env gives it, as Bedrock's
+// config/application.php reads it: WP_ENVIRONMENT_TYPE when set, else WP_ENV,
+// else production. gq-config signs with wp_get_environment_type().
+function wordpressStageOf(source) {
+  const values = parseDotenv(source);
+  return values.WP_ENVIRONMENT_TYPE || values.WP_ENV || "production";
+}
+
+// What a CMS that may send gets: the stage's private key from Sigillo, its
 // derived key ID, which must be the registered one, and the receiver's origin.
 async function deliverySettings({ context, env, exec, io, stage, record }) {
   const secrets = await sigilloSecrets({ context, env, exec }, stage);

@@ -16,7 +16,7 @@ gq telemetry revoke <staging|production>
 gq telemetry off <staging|production>
 gq telemetry on <staging|production>
 gq telemetry status <staging|production> [--json]
-gq telemetry ploi production [--dry-run]
+gq telemetry ploi <staging|production> [--dry-run]
 ```
 
 The stage is `staging` or `production`. Local and dev never get a credential,
@@ -75,13 +75,13 @@ key stays in Sigillo, where it is useless. `ploi` empties it from the CMS.
 
 ## Deliver it to the CMS
 
-`gq telemetry ploi production` sets the lines gq-config's collector reads
+`gq telemetry ploi <stage>` sets the lines gq-config's collector reads
 ([gq-config#45](https://github.com/Quick-Release/gq-config/pull/45)) in the
 Ploi site's `.env`, leaving every other line as it is:
 
 | Line                       | Value                                                                                                                                                   |
 | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GQ_TELEMETRY_PRIVATE_KEY` | production's private key, from its Sigillo environment; emptied while the CMS is switched off                                                           |
+| `GQ_TELEMETRY_PRIVATE_KEY` | the stage's private key, from its Sigillo environment; emptied while the CMS is switched off                                                            |
 | `GQ_TELEMETRY_KEY_ID`      | its key ID, derived from it. The collector sends nothing when it doesn't match the key; emptied with the key                                            |
 | `GQ_TELEMETRY_SITE_ID`     | `gq.ops.json` `project`. Required: the CMS has no other source for it. Set when the credential is delivered, left as it is when the CMS is switched off |
 | `GQ_TELEMETRY_URL`         | the receiver's origin, `GQ_TELEMETRY_RECEIVER_URL` from GQ Platform `ops`. Set with the credential, like the Site ID                                    |
@@ -98,17 +98,32 @@ key in Sigillo is the registered key, so it never delivers a stale key.
 The collector takes the stage from WordPress's environment type. The names
 are defined once, in `src/telemetry/credential.mjs`. The next CMS release
 copies the `.env` into the CMS. It needs the Ploi token, so run it through
-`gq sigillo run staging`. It always reads production's credential from
+`gq sigillo run staging`. It always reads the stage's credential from
 Sigillo, never from the command's environment, which under
-`gq sigillo run staging` holds staging's. `--dry-run` shows which lines
+`gq sigillo run staging` holds whatever that environment has. `--dry-run` shows which lines
 would change, never their values. If Ploi refuses the update, the message
 gives its HTTP status, never its answer, which may repeat the `.env`.
 
-`gq.ops.json` names one Ploi site, the Site's one CMS, which is production once
-the Site is live, so `ploi` delivers production only and refuses `staging`
-before it reads or changes anything. A key is bound to its stage, and the
-receiver rejects a snapshot whose stage isn't the key's
-(`400 site_mismatch`).
+`gq.ops.json` names one Ploi site, and its CMS is one stage: `ploi.stage`,
+`staging` or `production`, production when left out. `ploi` delivers that
+stage only, and refuses any other before it reads or changes anything. A Site
+whose only Ploi CMS is its staging CMS says so:
+
+```json
+"ploi": { "serverId": "…", "siteId": "…", "stage": "staging" }
+```
+
+and delivers with `gq sigillo run staging -- gq telemetry ploi staging`.
+
+A key is bound to its stage, and the receiver rejects a snapshot whose stage
+isn't the key's (`400 site_mismatch`). gq-config signs with
+`wp_get_environment_type()`, so before delivering a key `ploi` reads the CMS's
+WordPress stage from the `.env` as Bedrock does (`WP_ENVIRONMENT_TYPE`, else
+`WP_ENV`, else production) and refuses, changing nothing, unless it is the
+stage. gq never sets it: the CMS's stage is the Site's decision, with side
+effects of its own (Bedrock's `config/environments/staging.php`, plugins that
+key off it). Set it in the Ploi `.env` first, then deliver. Switching the CMS
+off isn't checked, since it then sends nothing.
 
 `ploi` edits the `.env` only in a strict form: blank lines, `#` comments and
 `NAME=value` lines (`NAME` in capitals, digits and `_`, optionally
