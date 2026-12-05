@@ -3,7 +3,7 @@
 All notable changes to `@getquick/site` are recorded here. Versions follow
 [Semantic Versioning](https://semver.org/); each release is tagged `v<version>`.
 
-## Unreleased
+## 0.45.3 — 2026-12-05
 
 - `gq telemetry` gives a Site its Plugin telemetry credential (gq-platform
   ADR 0016) for staging or production, never local or dev: `provision`,
