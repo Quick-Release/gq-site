@@ -143,6 +143,18 @@ Site. A Site's own Plugin telemetry credential, `GQ_TELEMETRY_PRIVATE_KEY`,
 lives in the Site's Sigillo environment for that stage (`staging` or
 `production`); its key ID is derived from it. See [Plugin telemetry credential](plugin-telemetry.md).
 
+## GQ Platform `ops`: the security alert webhook
+
+`GQ_SECURITY_DISCORD_WEBHOOK_URL` is the Discord webhook the fleet's security
+alerts go to. It lives once in GQ Platform `ops`, read at use like the
+registry credentials, and never in a Site, the repository, argv or output.
+`gq sigillo run staging -- gq site check --alert` reads it, with your own
+Sigillo login, only when a check in its Security area
+fails, and posts the failed checks' names and details (names and lengths,
+never a secret's value) to the channel, pinging nobody. When it can't be read
+or Discord refuses the post, the command says so on stderr, without the URL,
+and still exits 1. Rotating it is one change in GQ Platform `ops`.
+
 ## A Site's own Composer logins
 
 A registry only one Site installs from, such as Gravity Forms'

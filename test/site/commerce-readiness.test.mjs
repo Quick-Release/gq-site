@@ -35,6 +35,23 @@ const SECRETS = Object.freeze({
   TURNSTILE_EXPECTED_HOSTNAMES: "shop.example.test",
 });
 
+// The CMS's WordPress keys and salts, as gq ploi provision generates them:
+// random, 64 characters each (only names and lengths are ever reported).
+const WP_SALTS = Object.freeze(
+  Object.fromEntries(
+    [
+      "AUTH_KEY",
+      "SECURE_AUTH_KEY",
+      "LOGGED_IN_KEY",
+      "NONCE_KEY",
+      "AUTH_SALT",
+      "SECURE_AUTH_SALT",
+      "LOGGED_IN_SALT",
+      "NONCE_SALT",
+    ].map((name, index) => [name, `salt${index}-${"0123456789abcdef".repeat(4)}`.slice(0, 64)]),
+  ),
+);
+
 const CMS_ENV = [
   "S3_UPLOADS_BUCKET='shop-media'",
   "S3_UPLOADS_KEY='media-key-id'",
@@ -43,6 +60,7 @@ const CMS_ENV = [
   "S3_UPLOADS_BUCKET_URL='https://media.example.test'",
   "GETQUICK_GOOGLE_FONTS_API_KEY='google-fonts-key-value'",
   `GETQUICK_STOREFRONT_PROXY_SECRET='${PROXY_SECRET}'`,
+  ...Object.entries(WP_SALTS).map(([name, value]) => `${name}='${value}'`),
 ].join("\n");
 
 const CART = Object.freeze({
@@ -298,12 +316,13 @@ test("a commerce Site whose CMS, storefront, legal pages and media hold is ready
     "consent-runtime",
     "third-party-hosts",
     "upload",
+    "wp-salts",
   ]) {
     assert.equal(byName[name]?.status, "ok", `${name}: ${byName[name]?.detail}`);
   }
   assert.deepEqual(
     [...new Set(report.checks.map(({ area }) => area))],
-    ["cms", "frontend", "consent", "media"],
+    ["cms", "frontend", "consent", "security", "media"],
   );
   assert.match(byName["proxy-secret"].detail, /customer sign-in is on/u);
   assert.match(byName.cart.detail, /the second found the same cart/u);
@@ -325,7 +344,8 @@ test("the text report names the storefront, and never shows a secret", async () 
   }
   assert.match(result.stdout, /^Ready: the CMS serves WooCommerce's Store API/mu);
   assert.match(result.stdout, /Payments, shipping, tax and checkout aren't checked/u);
-  for (const secret of Object.values(SECRETS)) {
+  assert.ok(result.stdout.includes("\nSecurity:\n"));
+  for (const secret of [...Object.values(SECRETS), ...Object.values(WP_SALTS)]) {
     assert.ok(!result.stdout.includes(secret) || secret === "shop.example.test", secret);
   }
 });

@@ -34,13 +34,14 @@ create-once scaffolding; consult `ownership.json` to tell them apart.
 
 Partial sources live in `templates/fragments/`:
 
-| Source                                 | Site target                  | Role                                               |
-| -------------------------------------- | ---------------------------- | -------------------------------------------------- |
-| `fragments/AGENTS.section.md`          | `AGENTS.md`                  | Generated section, including its begin/end markers |
-| `fragments/gitignore.section`          | `.gitignore`                 | Generated section, including its begin/end markers |
-| `fragments/package.keys.json`          | Root `package.json`          | Managed JSON leaf keys, not a complete package     |
-| `fragments/cms-composer.keys.json`     | `apps/cms/composer.json`     | The content pair's CMS pin (managed key)           |
-| `fragments/frontend-package.keys.json` | `apps/frontend/package.json` | The content pair's Frontend pin (managed key)      |
+| Source                                      | Site target                  | Role                                               |
+| ------------------------------------------- | ---------------------------- | -------------------------------------------------- |
+| `fragments/AGENTS.section.md`               | `AGENTS.md`                  | Generated section, including its begin/end markers |
+| `fragments/gitignore.section`               | `.gitignore`                 | Generated section, including its begin/end markers |
+| `fragments/package.keys.json`               | Root `package.json`          | Managed JSON leaf keys, not a complete package     |
+| `fragments/cms-composer.keys.json`          | `apps/cms/composer.json`     | The content pair's CMS pin (managed key)           |
+| `fragments/cms-security-composer.keys.json` | `apps/cms/composer.json`     | Every Site's security plugin pins (managed keys)   |
+| `fragments/frontend-package.keys.json`      | `apps/frontend/package.json` | The content pair's Frontend pin (managed key)      |
 
 These paths are relative to `templates/`. Fragments are used as shipped, without
 `{{name}}` substitution. Fully generated and create-once whole-file sources are

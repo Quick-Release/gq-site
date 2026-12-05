@@ -159,7 +159,6 @@ Blueprint Site has the same infra imports
 | CESAM                             | Cloudflare Artifacts `cesam` (local clone `cesam-bnq`, ff6ab35, 2026-10-24) | content, Astro, package runtime                 | 0.23.2           | beta.79 / beta.79                         | 4.0.0-rc.115 | yes; its TanStack rebuild (gq-platform site-frontend-framework plan) may land first |
 | Bruaa                             | Quick-Release/bruaa                                                         | commerce, TanStack                              | 0.35.0           | beta.79 / beta.79                         | 4.0.0-rc.115 | yes                                                                                 |
 | FPA Shop                          | Quick-Release/fpa-shop                                                      | commerce foundation, no `infra/` or catalog yet | 0.18.1           | —                                         | —            | no infra yet; gets the new pins when it is generated forward                        |
-| Lombardi                          | Quick-Release/lombardi (archived)                                           | content                                         | 0.15.1           | beta.79                                   | —            | no: offboarded (`phase: archived`)                                                  |
 
 Alchemy consumers that are not Blueprint Sites (no `gq.ops.json`, no
 `gq sync`), out of this plan's scope and listed so they aren't forgotten:
@@ -327,7 +326,6 @@ store's own `CloudflareStateStore`:
 | `EkisStorefront`, `EkisDocs` (prod)                   | Quick-Release/ekis (beta.78, rc.115)                     | storefront Worker, EkisCartSessions, EkisHeadlessState; docs Worker | Move to beta.86, or freeze                                                                                                                   |
 | `NomiaWeb`, `NomiaDocs`, `NomiaInfrastructure` (prod) | Quick-Release/bioeconomia.pt (beta.77, rc.112)           | web and docs Workers; NomiaMedia and NomiaDatabaseBackups (R2)      | Superseded by nomia-bnq: freeze (its tag release deploys `NomiaWeb`), or retire; check whether nomia-bnq still uses those two buckets        |
 | `CesamAstro` (prod, dev_valerio)                      | Quick-Release/cesam-astro (beta.76, rc.112)              | Website, its Access app                                             | Superseded by CESAM's Blueprint Site: freeze or retire                                                                                       |
-| `LombardiFrontend` (prod, dev_valerio)                | Quick-Release/lombardi (archived; beta.79)               | Frontend Worker, LombardiPublications                               | Nothing: offboarded and archived, it never deploys again                                                                                     |
 | `GqSmokeFrontend` (no stages)                         | this repository's `gq-smoke-up.sh`                       | none                                                                | Nothing; don't run the live smoke during the window                                                                                          |
 
 The upgrade breaks none of them at runtime: Workers, D1, R2 and queues keep
@@ -364,10 +362,10 @@ to a separate store either: before beta.85 `Cloudflare.state()` hardcodes the
   [store inventory](#store-inventory-account-8f38791a) is frozen and left
   untouched: `legaciti-dashboard-infra`, `GQSupportWorker`, `gq-games-api`,
   `EkisStorefront`, `EkisDocs`, `NomiaWeb`, `NomiaDocs`,
-  `NomiaInfrastructure`, `CesamAstro` and `LombardiFrontend`. Each moves to
-  beta.85+ in its own repository when it next needs a deploy. nomia-bnq
-  doesn't use bioeconomia.pt's `nomia-media` and `nomia-db-backups` buckets (0
-  references on live pages). The inventory's "Needs before the window" column
+  `NomiaInfrastructure`, `CesamAstro` and a former client Site's archived
+  Frontend stack. Each moves to beta.85+ in its own repository when it next
+  needs a deploy. nomia-bnq doesn't use bioeconomia.pt's `nomia-media` and
+  `nomia-db-backups` buckets (0 references on live pages). The inventory's "Needs before the window" column
   lists the options considered; freezing was chosen for every row.
 
 ### Hop 2: beta.86 (or the latest), the store upgrade

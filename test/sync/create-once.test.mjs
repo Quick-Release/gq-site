@@ -222,9 +222,10 @@ test("an app the site already has gains no skeleton files, now or on a later syn
   const result = await site.run(["sync"]);
 
   assert.equal(result.code, 0, result.stderr);
-  // Only managed files, which every Site gets: the CMS dependency patch and
-  // the consent purge's entry (ADR 0019).
+  // Only managed files and keys, which every Site gets: the security plugin
+  // pins, the CMS dependency patch and the consent purge's entry (ADR 0019).
   assert.deepEqual(result.stdout.match(/^apps\/.*$/gmu), [
+    "apps/cms/composer.json: updated (managed keys require.wp-plugin/two-factor, require.wp-plugin/two-factor-provider-webauthn).",
     "apps/cms/patches/wpgraphql-blocks/2.2.0-quiet-unsafe-access.patch: created.",
     "apps/cms/scripts/patch-dependencies.php: created.",
     "apps/frontend/workers/consent-purge.ts: created.",
@@ -247,7 +248,13 @@ test("an app the site already has gains no skeleton files, now or on a later syn
     created.filter((path) => path.startsWith("apps/")),
     ["apps/cms/composer.json", "apps/frontend/package.json"],
   );
-  assert.equal(await readSite(site.root, "apps/cms/composer.json"), '{ "name": "acme/cms" }\n');
+  assert.deepEqual(JSON.parse(await readSite(site.root, "apps/cms/composer.json")), {
+    name: "acme/cms",
+    require: {
+      "wp-plugin/two-factor": "0.17.0",
+      "wp-plugin/two-factor-provider-webauthn": "2.6.4",
+    },
+  });
   const check = await site.run(["sync", "--check"]);
   assert.equal(check.code, 0, check.stdout);
 });

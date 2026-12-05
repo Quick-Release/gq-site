@@ -7,9 +7,11 @@
 // names instead of the Frontend's); none is printed. It runs the media upload probe, which deletes
 // what it uploads; everything else is read-only. --local checks this
 // machine's CMS instead: a running DDEV isn't a ready CMS. Exits 1 when not
-// ready, so the result can gate a script.
+// ready, so the result can gate a script. With --alert, a production check
+// whose security checks fail also posts them to the fleet's Discord webhook
+// (security.mjs), whose URL gq reads from GQ Platform ops only then.
 //
-//   gq site check [--url <frontend origin>] [--json]
+//   gq site check [--url <frontend origin>] [--alert] [--json]
 //   gq site check --local [--json]
 
 import { readFile } from "node:fs/promises";
@@ -25,9 +27,10 @@ import { isCommerce } from "../manifest/variant.mjs";
 import { localMediaReadiness } from "../media/readiness.mjs";
 import { commerceCmsReadiness, commerceSiteReadiness, themeCheck } from "./commerce-readiness.mjs";
 import { cmsReadiness, notReady, ok, result, siteReadiness } from "./readiness.mjs";
+import { failedSecurityChecks, SECURITY_WEBHOOK_SECRET, sendSecurityAlert } from "./security.mjs";
 
 export const SITE_USAGE = [
-  "gq site check [--url <frontend origin>] [--json]",
+  "gq site check [--url <frontend origin>] [--alert] [--json]",
   "gq site check --local [--json]",
 ];
 
@@ -40,6 +43,7 @@ const AREAS = {
   consent: "Consent and legal pages",
   forms: "Forms",
   media: "Independent media",
+  security: "Security",
 };
 
 // A commerce Site's Frontend is its storefront (ADR 0017).
@@ -78,7 +82,7 @@ export function isSiteCommand(command) {
 }
 
 export function siteCommandOptions(command) {
-  return isSiteCommand(command) ? ["url", "local"] : undefined;
+  return isSiteCommand(command) ? ["url", "local", "alert"] : undefined;
 }
 
 // Resolves to the exit code: 0 when ready, 1 when not.
@@ -88,6 +92,9 @@ export async function runSiteCommand({ argv, context, parsed, env, fetch, exec, 
     throw new Error(
       "--local checks this machine's CMS; --url names a deployed Frontend. Pick one.",
     );
+  }
+  if (parsed.local && parsed.alert) {
+    throw new Error("--alert reports production's security checks; --local has none.");
   }
   let scope = "production";
   let readiness;
@@ -108,6 +115,24 @@ export async function runSiteCommand({ argv, context, parsed, env, fetch, exec, 
 
   if (parsed.json) io.out(JSON.stringify({ scope, ...readiness }, null, 2));
   else printResult(io, scope, readiness, commerce);
+  if (parsed.alert) {
+    const failed = failedSecurityChecks(readiness.checks);
+    if (failed.length > 0) {
+      const problem = await sendSecurityAlert({
+        ops: context.config,
+        failed,
+        context,
+        env,
+        exec,
+        fetch,
+      });
+      if (problem) io.err(`gq: the security alert wasn't sent: ${problem}.`);
+      else
+        io.err(
+          `gq: sent the failed security checks to ${SECURITY_WEBHOOK_SECRET}'s Discord channel.`,
+        );
+    }
+  }
   return readiness.ready ? 0 : 1;
 }
 

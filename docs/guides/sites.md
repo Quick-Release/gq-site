@@ -326,9 +326,11 @@ A site shares four more kinds of file with the blueprint:
   `release*` and the rest), and the ones that run the deploy wiring
   (`deploy:frontend`, `deploy:frontend:raw`, `plan:frontend`, `plan:frontend:raw`,
   `infra:check`, `ci:check`, `test:scripts`, `media:check*` and
-  `frontend:refresh`). On a Site on the content package pair, the pins in
-  `apps/cms/composer.json` and `apps/frontend/package.json` are managed keys
-  too ([The content runtime](#the-content-runtime)). Every other key, including
+  `frontend:refresh`). On every Site, the security plugin pins in
+  `apps/cms/composer.json` (Two Factor and its WebAuthn provider) are managed
+  keys too, and on a Site on the content package pair, so are the pair's pins
+  in `apps/cms/composer.json` and `apps/frontend/package.json`
+  ([The content runtime](#the-content-runtime)). Every other key, including
   the site's own scripts and its dependencies, is the site's: `gq` edits
   the file as text, so those keys stay byte for byte. A managed key the site removed is added
   back after its siblings, in the file's indentation; in a `package.json`

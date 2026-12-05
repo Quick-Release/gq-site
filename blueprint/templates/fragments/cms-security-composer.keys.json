@@ -1,0 +1,6 @@
+{
+  "require": {
+    "wp-plugin/two-factor": "0.17.0",
+    "wp-plugin/two-factor-provider-webauthn": "2.6.4"
+  }
+}
