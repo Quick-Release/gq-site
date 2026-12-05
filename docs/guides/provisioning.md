@@ -220,7 +220,9 @@ deploy activates them after `wordpress.plugins`. A deploy whose
 `composer.lock` lacks them fails before the database update and names the
 `pnpm cms:composer:update` to run. `gq site check` reads the Ploi site's
 `.env` for the WordPress keys and salts (`wp-salts`: each set, not
-`replace-me`, 32+ characters; values never shown).
+`replace-me`, 32+ characters; values never shown), checks the CMS's files
+and runs `composer audit`; the CI Worker runs those checks every day (see
+[Scheduled security check](#scheduled-security-check)).
 
 The site's deploy script is the other half of the contract: it reads
 `$ARCHIVE_URL` and `$COMPOSER_AUTH`, deploys the paths in
@@ -381,7 +383,10 @@ these commands deploy and connect it:
   the fleet's, read from GQ Platform `ops` at use: after either is rotated
   there, run `ci deploy` again. It refuses, before Wrangler runs, when one is
   missing, saying which come from GQ Platform `ops` and why gq couldn't read
-  them. `ci runs` lists the Worker's CI Workflow runs.
+  them. It also binds the fleet's security webhook,
+  `GQ_SECURITY_DISCORD_WEBHOOK_URL`, from GQ Platform `ops` for the
+  [scheduled security check](#scheduled-security-check); without it the
+  deploy goes on and says why. `ci runs` lists the Worker's CI Workflow runs.
 - `github setup --app` connects the Site through the GETQUICK CI App
   ([below](#github-credentials-the-getquick-ci-app)): no token to paste.
 - `github setup` without `--app` stores a generated `GITHUB_WEBHOOK_SECRET`
@@ -395,6 +400,61 @@ these commands deploy and connect it:
   URL would run the pre-push hook twice. As
   the helper, `get` answers that host only with a read-only git token that
   expires in an hour; nothing is stored.
+
+### Scheduled security check
+
+Every Site's CI Worker checks the production CMS's security once a day
+([gq-platform ADR 0017](https://github.com/Quick-Release/gq-platform/blob/main/docs/adr/0017-cms-security-baseline.md)).
+A cron in `infra/ci/wrangler.jsonc`, at a UTC minute between 03:00 and 04:59
+that the project's name picks, starts the `SecurityCheck` Workflow
+(`infra/ci/security.ts`) on the default branch's latest commit in Artifacts.
+It runs CI's install step (a cache hit when CI already installed that
+lockfile), then:
+
+```sh
+pnpm exec gq site check --security --alert
+```
+
+`--security` runs only `gq site check`'s Security area, which needs only the
+Worker's `PLOI_API_TOKEN` and `COMPOSER_AUTH` (see
+[the checks](#security-checks)). When a check fails, `--alert` posts the
+failed checks to the fleet's Discord channel through the Worker's
+`GQ_SECURITY_DISCORD_WEBHOOK_URL`, and the run fails. It is never retried, so
+an alert is posted once. An offboarded Site checks nothing. Nothing in the
+Worker can read Sigillo: like `COMPOSER_AUTH`, the webhook is the fleet's,
+read from GQ Platform `ops` by `pnpm ci:deploy` with your own login and kept
+as a Worker secret. After it is rotated there, run `pnpm ci:deploy` on every
+Site.
+
+To adopt it, an existing Site bumps `@getquick/site`, runs `gq sync`
+(it writes `infra/ci/security.ts` and updates the Worker's other files), and
+runs `pnpm ci:deploy` as an operator who can read GQ Platform `ops`. The
+Workflow's runs are listed with
+`wrangler workflows instances list <ci.worker>-security` in `infra/ci`.
+Run the same check by hand with
+`gq sigillo run staging -- gq site check --security` (add `--alert` to post
+failures); `pnpm site:check` runs it with every other check.
+
+#### Security checks
+
+| Check                 | Fails when                                                                                                                                                                                                                                   |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `wp-salts`            | a WordPress key or salt in the Ploi site's `.env` is missing, `replace-me` or under 32 characters (names and lengths only)                                                                                                                   |
+| `wp-core-checksums`   | `wp core verify-checksums` finds a core file that differs from WordPress.org's for its version, or one added (the deploy's deleted `readme.html`, `license.txt`, `wp-config-sample.php` are left out)                                        |
+| `wp-plugin-checksums` | `wp plugin verify-checksums --all` finds a WordPress.org plugin's file changed, added or missing. Plugins WordPress.org has no checksums for (GETQUICK's) are skipped, and so are the plugins the Site patches (`apps/cms/patches/<plugin>`) |
+| `wp-plugins-themes`   | `web/app/plugins`, `themes` or `mu-plugins` holds something neither the deployed `composer.lock` nor the Site's own `apps/cms/web/app` has, misses one `composer.lock` has, or Composer installed another version                            |
+| `uploads-php`         | `web/app/uploads` holds a PHP file (`.php`, `.phtml`, `.phar` and the like; an empty "Silence is golden" `index.php` is allowed)                                                                                                             |
+| `composer-audit`      | `composer audit --locked --no-dev` finds a security advisory for a package in the Site's `apps/cms/composer.lock`                                                                                                                            |
+
+The four integrity checks come from one read-only Ploi script, run as the
+CMS's system user; it reports paths, package names and versions only. A
+failed one is treated as a compromise until shown otherwise: its action says
+what to do. `composer audit` asks the advisory databases of the CMS's
+Composer repositories: Packagist's covers PHP libraries (Guzzle, phpdotenv,
+Composer's own dependencies); `repo.wp-packages.org` publishes none, so
+WordPress plugins and themes have no vulnerability feed here yet. An advisory
+the Site has judged not to apply goes in `apps/cms/composer.json`'s audit
+ignore list (`config.audit.ignore`), with why.
 
 ### GitHub credentials: the GETQUICK CI App
 

@@ -1,3 +1,4 @@
+import type { CiParams, CloudflareArtifacts } from "@cloudflare/ci";
 import type { CiBindings } from "@cloudflare/ci/worker";
 
 import type { MirrorParams } from "./github.ts";
@@ -45,4 +46,9 @@ export type Bindings = CiBindings & {
   GQ_FORMS_ACCESS_CLIENT_ID?: string;
   GQ_FORMS_ACCESS_CLIENT_SECRET?: string;
   MIRROR_WORKFLOW: Workflow<MirrorParams>;
+  // The scheduled security check (security.ts), started by the daily cron in
+  // wrangler.jsonc, and the fleet's Discord webhook its failures go to
+  // (GQ Platform ops, gq-platform ADR 0017; pnpm ci:deploy sets it).
+  SECURITY_WORKFLOW: Workflow<CiParams<CloudflareArtifacts>>;
+  GQ_SECURITY_DISCORD_WEBHOOK_URL?: string;
 };

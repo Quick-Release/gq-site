@@ -10,6 +10,12 @@ import test from "node:test";
 
 import { COMMERCE_ROUTES } from "../../src/site/commerce-readiness.mjs";
 import { createFixtureSite, recordingExec, recordingFetch } from "../support/fixture-site.mjs";
+import {
+  CHECKOUT_FILES,
+  cleanIntegrity,
+  composerAudit,
+  ploiScripts,
+} from "../support/security-checks.mjs";
 
 const OPS = Object.freeze({
   schemaVersion: 1,
@@ -119,8 +125,12 @@ function world(overrides = {}) {
     bucket: new Map(),
     attachments: new Map(),
     nextId: 100,
+    integrity: cleanIntegrity(),
+    scripts: [],
+    advisories: {},
     ...overrides,
   };
+  const scripts = ploiScripts(state, { project: "shop" });
 
   const fetch = recordingFetch(({ method, url, headers, body }) => {
     const { hostname, pathname, search } = new URL(url);
@@ -260,6 +270,8 @@ function world(overrides = {}) {
       if (method === "GET" && pathname === "/api/servers/12/crontabs") {
         return { data: state.crontabs };
       }
+      const script = scripts({ method, pathname, body });
+      if (script) return script;
     }
     if (hostname === "account-1.r2.cloudflarestorage.com") {
       if (!headers.authorization?.includes(`Credential=${SECRETS.S3_UPLOADS_KEY}/`)) {
@@ -280,13 +292,14 @@ function world(overrides = {}) {
     }
     throw new Error(`Unexpected request: ${method} ${url}`);
   });
-  return { fetch, state };
+  const exec = recordingExec((call) => composerAudit(state)(call) ?? {});
+  return { fetch, exec, state };
 }
 
 async function check(overrides = {}, { env = SECRETS, argv = [] } = {}) {
-  const fixture = await createFixtureSite({ ops: OPS });
-  const { fetch, state } = world(overrides);
-  const result = await fixture.run(["site", "check", "--json", ...argv], { env, fetch });
+  const fixture = await createFixtureSite({ ops: OPS, files: CHECKOUT_FILES });
+  const { fetch, exec, state } = world(overrides);
+  const result = await fixture.run(["site", "check", "--json", ...argv], { env, fetch, exec });
   const report = JSON.parse(result.stdout);
   const byName = Object.fromEntries(report.checks.map((entry) => [entry.name, entry]));
   return { ...result, report, byName, fetch, state };
@@ -333,10 +346,10 @@ test("a commerce Site whose CMS, storefront, legal pages and media hold is ready
 });
 
 test("the text report names the storefront, and never shows a secret", async () => {
-  const fixture = await createFixtureSite({ ops: OPS });
-  const { fetch } = world();
+  const fixture = await createFixtureSite({ ops: OPS, files: CHECKOUT_FILES });
+  const { fetch, exec } = world();
 
-  const result = await fixture.run(["site", "check"], { env: SECRETS, fetch });
+  const result = await fixture.run(["site", "check"], { env: SECRETS, fetch, exec });
 
   assert.equal(result.code, 0, result.stdout);
   for (const heading of ["CMS:", "Storefront:", "Consent and legal pages:", "Independent media:"]) {
@@ -539,11 +552,11 @@ test("GA4 on without the consent Runtime on the storefront is not ready", async 
 });
 
 test("--url checks another storefront origin", async () => {
-  const fixture = await createFixtureSite({ ops: OPS });
-  const { fetch } = world();
+  const fixture = await createFixtureSite({ ops: OPS, files: CHECKOUT_FILES });
+  const { fetch, exec } = world();
   const result = await fixture.run(
     ["site", "check", "--json", "--url", "https://shop.example.test"],
-    { env: SECRETS, fetch },
+    { env: SECRETS, fetch, exec },
   );
   assert.equal(result.code, 0, result.stdout);
 });

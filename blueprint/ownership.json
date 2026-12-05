@@ -115,6 +115,10 @@
       "template": "templates/infra/ci/release.ts"
     },
     {
+      "path": "infra/ci/security.ts",
+      "template": "templates/infra/ci/security.ts"
+    },
+    {
       "path": "infra/ci/src/index.ts",
       "template": "templates/infra/ci/src/index.ts"
     },

@@ -153,7 +153,13 @@ Sigillo login, only when a check in its Security area
 fails, and posts the failed checks' names and details (names and lengths,
 never a secret's value) to the channel, pinging nobody. When it can't be read
 or Discord refuses the post, the command says so on stderr, without the URL,
-and still exits 1. Rotating it is one change in GQ Platform `ops`.
+and still exits 1. The CI Worker's daily security check holds the one copy
+outside GQ Platform `ops`: `pnpm ci:deploy` reads it there and binds it as a
+Worker secret, as it does `COMPOSER_AUTH`
+([Scheduled security check](provisioning.md#scheduled-security-check)).
+Under `gq sigillo run`, gq never takes the webhook from the command's
+environment, only from GQ Platform `ops`. Rotating it is one change in GQ
+Platform `ops`, then `pnpm ci:deploy` on every Site.
 
 ## A Site's own Composer logins
 

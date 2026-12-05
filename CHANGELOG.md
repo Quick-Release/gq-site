@@ -3,6 +3,43 @@
 All notable changes to `@getquick/site` are recorded here. Versions follow
 [Semantic Versioning](https://semver.org/); each release is tagged `v<version>`.
 
+## Unreleased
+
+- **Every Site's CI Worker runs the security checks once a day** (gq-platform
+  ADR 0017). A cron in `infra/ci/wrangler.jsonc`, at a UTC minute between
+  03:00 and 04:59 that the project's name picks, starts a new
+  `SecurityCheck` Workflow (`infra/ci/security.ts`, Workflow
+  `<ci.worker>-security`) on the default branch's latest commit in
+  Artifacts: CI's install step, then `gq site check --security --alert`.
+  Failures go to the fleet's Discord channel and fail the run, which is
+  never retried. `gq ci deploy` reads `GQ_SECURITY_DISCORD_WEBHOOK_URL` from
+  GQ Platform `ops` with the operator's login and binds it as a Worker
+  secret, like `COMPOSER_AUTH`; without it the deploy goes on and says why.
+  Existing Sites: bump `@getquick/site`, run `gq sync`, then `pnpm ci:deploy`
+  as an operator who can read GQ Platform `ops`. See
+  [Scheduled security check](docs/guides/provisioning.md#scheduled-security-check).
+- **`gq site check --security`** runs only the Security area, with just
+  `PLOI_API_TOKEN` and `COMPOSER_AUTH`. With `--alert` outside
+  `gq sigillo run`, the webhook comes from the command's environment (the CI
+  Worker's); under `gq sigillo run` it is still read from GQ Platform `ops`
+  only.
+- **Integrity and malware checks** join `gq site check`'s Security area, on
+  content and commerce Sites, from one read-only Ploi script run as the CMS's
+  system user: `wp-core-checksums` (`wp core verify-checksums`, leaving out
+  the files the deploy deletes), `wp-plugin-checksums`
+  (`wp plugin verify-checksums --all`, leaving out the plugins the Site
+  patches), `wp-plugins-themes` (what is in `web/app/plugins`, `themes` and
+  `mu-plugins` is the deployed `composer.lock`'s, at its versions, or the
+  Site's own) and `uploads-php` (no PHP file in `web/app/uploads`).
+- **`composer-audit`** joins the Security area: `composer audit --locked
+--no-dev` on the Site's `apps/cms/composer.lock` fails on a known security
+  advisory, naming the package, CVE and severity, and the update to run.
+  Packagist's advisories cover PHP libraries; WordPress plugins and themes
+  from `repo.wp-packages.org` have no advisory feed yet.
+- `pnpm site:check` now also needs Composer on the machine and the Site's
+  `apps/cms/composer.lock` for `composer-audit`, and the Ploi server's PHP and
+  WP-CLI for the integrity script.
+
 ## 0.45.3 — 2026-12-05
 
 - `gq telemetry` gives a Site its Plugin telemetry credential (gq-platform
