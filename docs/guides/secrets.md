@@ -46,6 +46,11 @@ For the optional, separate CMS GraphQL and automation identities, see
 [Cloudflare Access for the CMS](cms-access.md). A Site with headless forms
 that chose Turnstile keeps `TURNSTILE_SECRET_KEY` and `TURNSTILE_SITE_KEY` in
 staging; see [Headless Gravity Forms](forms.md#turnstile).
+`gq cloudflare cms-edge` stores `CLOUDFLARE_EDGE_CHECK_API_TOKEN` in staging:
+a read-only token (Zone Read, DNS Read and Zone WAF Read on the Site's zone)
+`gq site check` reads the CMS hostname's DNS records and the zone's
+rate-limiting rules with, and `pnpm ci:deploy` binds to the CI Worker for
+its daily security check; see [Cloudflare provisioning](provisioning.md#cloudflare-provisioning-and-ci).
 
 ## GQ Platform `ops`: the GETQUICK CI App
 
@@ -153,7 +158,13 @@ Sigillo login, only when a check in its Security area
 fails, and posts the failed checks' names and details (names and lengths,
 never a secret's value) to the channel, pinging nobody. When it can't be read
 or Discord refuses the post, the command says so on stderr, without the URL,
-and still exits 1. Rotating it is one change in GQ Platform `ops`.
+and still exits 1. The CI Worker's daily security check holds the one copy
+outside GQ Platform `ops`: `pnpm ci:deploy` reads it there and binds it as a
+Worker secret, as it does `COMPOSER_AUTH`
+([Scheduled security check](provisioning.md#scheduled-security-check)).
+Under `gq sigillo run`, gq never takes the webhook from the command's
+environment, only from GQ Platform `ops`. Rotating it is one change in GQ
+Platform `ops`, then `pnpm ci:deploy` on every Site.
 
 ## A Site's own Composer logins
 

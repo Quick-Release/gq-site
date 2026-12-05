@@ -4,7 +4,6 @@
     "web/wp",
     "web/wp-config-ddev.php",
     "web/app/mu-plugins/bedrock-disallow-indexing",
-    "web/app/plugins",
-    "web/app/themes/twentytwentyfive"
+    "web/app/plugins"
   ]
 }

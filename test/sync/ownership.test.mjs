@@ -64,6 +64,7 @@ const MANAGED_PATHS = [
   "infra/ci/mirror.ts",
   "infra/ci/package.json",
   "infra/ci/release.ts",
+  "infra/ci/security.ts",
   "infra/ci/src/index.ts",
   "infra/ci/tsconfig.json",
   "infra/ci/wrangler.jsonc",

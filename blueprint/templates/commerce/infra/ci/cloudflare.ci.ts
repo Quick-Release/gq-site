@@ -10,10 +10,36 @@ import { isRelease } from "./release.ts";
 // Steps restore the install step's workspace snapshot, but pnpm's store lives
 // outside it, so `pnpm run`'s dependency check would reinstall everything in
 // every step. The install step already did that.
-const pnpmEnv = {
+export const pnpmEnv = {
   npm_config_verify_deps_before_run: "false",
   pnpm_config_verify_deps_before_run: "false",
 };
+
+// The install step, shared with the scheduled security check (security.ts):
+// the same command and cache inputs, so it restores the same snapshot.
+export function install(ci: CiContext, env: Bindings) {
+  const packagesToken = typeof env.GITHUB_PACKAGES_TOKEN === "string";
+  return ci.runner({
+    name: "install",
+    command:
+      `${packagesLogin} && ` +
+      "pnpm install --frozen-lockfile && " +
+      "composer install --no-interaction --no-progress --prefer-dist --working-dir=apps/cms",
+    // The GETQUICK plugins come from the private Composer registry, the
+    // @quick-release packages from GitHub Packages (a step naming a secret
+    // the Worker lacks fails, so the token is named only when it is set).
+    secrets: ["COMPOSER_AUTH", ...(packagesToken ? ["GITHUB_PACKAGES_TOKEN"] : [])],
+    cache: {
+      inputs: [
+        "package.json",
+        "pnpm-lock.yaml",
+        "pnpm-workspace.yaml",
+        "apps/cms/composer.json",
+        "apps/cms/composer.lock",
+      ],
+    },
+  });
+}
 
 // Deploys have external side effects: never retry them automatically, and
 // give Ploi's deploy (which gq ploi release waits for) enough time.
@@ -97,27 +123,7 @@ export class CI extends CIWorkflow<CloudflareArtifacts, Bindings> {
   }
 
   private async checks(params: CiParams<CloudflareArtifacts>, ci: CiContext): Promise<void> {
-    const packagesToken = typeof this.env.GITHUB_PACKAGES_TOKEN === "string";
-    const workspace = await ci.runner({
-      name: "install",
-      command:
-        `${packagesLogin} && ` +
-        "pnpm install --frozen-lockfile && " +
-        "composer install --no-interaction --no-progress --prefer-dist --working-dir=apps/cms",
-      // The GETQUICK plugins come from the private Composer registry, the
-      // @quick-release packages from GitHub Packages (a step naming a secret
-      // the Worker lacks fails, so the token is named only when it is set).
-      secrets: ["COMPOSER_AUTH", ...(packagesToken ? ["GITHUB_PACKAGES_TOKEN"] : [])],
-      cache: {
-        inputs: [
-          "package.json",
-          "pnpm-lock.yaml",
-          "pnpm-workspace.yaml",
-          "apps/cms/composer.json",
-          "apps/cms/composer.lock",
-        ],
-      },
-    });
+    const workspace = await install(ci, this.env);
 
     // The same check list as the pre-push hook and `pnpm push`.
     await workspace.runner({

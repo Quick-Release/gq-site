@@ -13,6 +13,7 @@ export const GUARDED_COMMANDS = new Set([
   "cloudflare deploy-token",
   "cloudflare ci",
   "cloudflare releases",
+  "cloudflare cms-edge",
   "github setup",
   "ci deploy",
   "ploi provision",

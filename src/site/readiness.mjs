@@ -33,12 +33,18 @@
 //   media     `gq media check --upload`: an upload through the CMS lands on
 //             the media host and is served without it.
 //   security  the production CMS's WordPress keys and salts are set and long
-//             enough (src/site/security.mjs; names and lengths only), and its
-//             database is backed up daily to a bucket of its own, with a
-//             recent restore test that passed (src/site/backups.mjs).
+//             enough (names and lengths only); its core and WordPress.org
+//             plugins match their checksums, its plugins and themes are
+//             composer.lock's, its uploads hold no PHP and its database user
+//             has no more than WordPress needs (one read-only Ploi script);
+//             composer audit finds no advisory for the Site's
+//             apps/cms/composer.lock; and its hostname is proxied through
+//             Cloudflare with a rate limit on sign-in (src/site/security.mjs);
+//             and its database is backed up daily to a bucket of its own, with
+//             a recent restore test that passed (src/site/backups.mjs).
 //
 // Every check is read-only except the media upload probe, which deletes what
-// it uploads. Results never carry a secret's value or content. A check is
+// it uploads (the security checks' Ploi one-off script only reads). Results never carry a secret's value or content. A check is
 // { area, name, status, detail, action? } with media's statuses: ok,
 // not-ready, warn, skipped. The Site is "ready" only when nothing is
 // not-ready.
@@ -55,8 +61,7 @@ import { siteFormsReadiness } from "../forms/readiness.mjs";
 import { crontabProblems, findCrontab, wpCronCrontab } from "../ploi/crontabs.mjs";
 import { EVENT_SECRET, inspectCmsEvents } from "../ploi/events.mjs";
 import { createPloiServerClient } from "../ploi/server-client.mjs";
-import { backupsReadiness } from "./backups.mjs";
-import { saltsReadiness } from "./security.mjs";
+import { securityReadiness } from "./security.mjs";
 
 const TIMEOUT = 30_000;
 const REFRESH_TOKEN = "FRONTEND_REFRESH_TOKEN";
@@ -878,7 +883,16 @@ export async function cmsCronReadiness({ ops, env, fetch }) {
  * Frontend's (a URL; default https://<domains.frontend>). `upload` runs the
  * media upload probe, which readiness requires.
  */
-export async function siteReadiness({ ops, env, fetch, origin, upload = true, now = Date.now }) {
+export async function siteReadiness({
+  ops,
+  env,
+  fetch,
+  origin,
+  upload = true,
+  now = Date.now,
+  exec,
+  projectRoot,
+}) {
   const missing = [
     !ops.project && "project",
     !ops.domains?.admin && "domains.admin",
@@ -918,8 +932,7 @@ export async function siteReadiness({ ops, env, fetch, origin, upload = true, no
     ...(await cmsDeliveryReadiness({ ops, env, fetch })),
     ...(await consentReadiness({ ops, env, fetch, origin: frontend, languages })),
     ...(await siteFormsReadiness({ ops, env, fetch })),
-    ...(await saltsReadiness({ ops, env, fetch })),
-    ...(await backupsReadiness({ ops, env, fetch, now })),
+    ...(await securityReadiness({ ops, env, fetch, exec, projectRoot, now })),
   ];
   const media = await productionMediaReadiness({ ops, env, fetch, upload, now });
   return result([...checks, ...media.checks.map((check) => ({ area: "media", ...check }))]);

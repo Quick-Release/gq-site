@@ -29,6 +29,7 @@ import ownership from "../../blueprint/ownership.json" with { type: "json" };
 import packageTemplate from "../../blueprint/templates/fragments/package.keys.json" with { type: "json" };
 import packageJson from "../../package.json" with { type: "json" };
 import { deployStatusMarker } from "../ploi/provision.mjs";
+import { securityCheckSchedule } from "../site/schedule.mjs";
 import { frontendFramework } from "../manifest/schema.mjs";
 import { VERSION } from "../version.mjs";
 import { SECURITY_PACKAGES, SECURITY_PLUGINS } from "./security-plugins.mjs";
@@ -60,7 +61,7 @@ async function renderTemplate(template, manifest) {
 // What a template's `{{name}}` stands for: the manifest's site values under
 // their key paths (`variant` among them), `Project` (project in PascalCase, for names and prose),
 // `deployStatusMarker` (the CMS deploy's status line, which gq ploi release
-// waits for), `wordpress.plugins` space-separated (none until the manifest
+// waits for), `securitySchedule` (the CI Worker's daily security check cron), `wordpress.plugins` space-separated (none until the manifest
 // lists some, so the deploy script stays valid shell), `wordpress.locale`
 // (empty without one, so the deploy leaves the language alone),
 // `wordpress.languages` as space-separated locale:slug pairs (empty for a
@@ -88,6 +89,7 @@ function templateValues(manifest) {
     gqVersion: VERSION,
     sigilloVersion: packageJson.devDependencies.sigillo,
     deployStatusMarker: deployStatusMarker(project),
+    securitySchedule: securityCheckSchedule(project),
     "wordpress.plugins": (manifest.wordpress?.plugins ?? []).join(" "),
     "wordpress.locale": manifest.wordpress?.locale ?? "",
     securityPlugins: SECURITY_PLUGINS.join(" "),

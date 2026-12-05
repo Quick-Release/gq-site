@@ -10,5 +10,13 @@
     "skipLibCheck": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["cloudflare.ci.ts", "env.ts", "github.ts", "mirror.ts", "release.ts", "src/**/*.ts"]
+  "include": [
+    "cloudflare.ci.ts",
+    "env.ts",
+    "github.ts",
+    "mirror.ts",
+    "release.ts",
+    "security.ts",
+    "src/**/*.ts"
+  ]
 }

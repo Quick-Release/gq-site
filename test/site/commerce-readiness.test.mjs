@@ -17,6 +17,13 @@ import {
   backupObjects,
 } from "../support/backups-bucket.mjs";
 import { createFixtureSite, recordingExec, recordingFetch } from "../support/fixture-site.mjs";
+import { EDGE_CHECK_TOKEN, securityResponse, securityState } from "../support/security-world.mjs";
+import {
+  CHECKOUT_FILES,
+  cleanIntegrity,
+  composerAudit,
+  ploiScripts,
+} from "../support/security-checks.mjs";
 
 const OPS = Object.freeze({
   schemaVersion: 1,
@@ -26,7 +33,7 @@ const OPS = Object.freeze({
   ploi: { serverId: "12", siteId: "34", systemUser: "shop", database: "shop_db" },
   ...BACKUPS_OPS,
   media: { bucket: "shop-media", domain: "media.example.test" },
-  cloudflare: { accountId: "account-1" },
+  cloudflare: { accountId: "account-1", zoneId: "zone-1", zoneName: "example.test" },
   wordpress: { plugins: ["gq-design", "woocommerce", "getquick-ecommerce", "s3-uploads"] },
 });
 
@@ -42,6 +49,7 @@ const SECRETS = Object.freeze({
   TURNSTILE_SECRET: "fixture-turnstile-secret",
   TURNSTILE_EXPECTED_HOSTNAMES: "shop.example.test",
   ...BACKUPS_SECRETS,
+  CLOUDFLARE_EDGE_CHECK_API_TOKEN: EDGE_CHECK_TOKEN,
 });
 
 // The CMS's WordPress keys and salts, as gq ploi provision generates them:
@@ -62,6 +70,9 @@ const WP_SALTS = Object.freeze(
 );
 
 const CMS_ENV = [
+  "DB_NAME='shop'",
+  "DB_USER='shop'",
+  "DB_PASSWORD='shop-db-password-value'",
   "S3_UPLOADS_BUCKET='shop-media'",
   "S3_UPLOADS_KEY='media-key-id'",
   "S3_UPLOADS_SECRET='media-secret-value'",
@@ -130,10 +141,18 @@ function world(overrides = {}) {
     nextId: 100,
     // The backups bucket: a fresh backup and a recent passed restore test.
     backups: backupObjects({ database: "shop_db" }),
+    ...securityState({ host: "shop-cms.example.test", database: "shop" }),
+    integrity: cleanIntegrity(),
+    scripts: [],
+    advisories: {},
     ...overrides,
   };
+  const scripts = ploiScripts(state, { project: "shop" });
 
-  const fetch = recordingFetch(({ method, url, headers, body }) => {
+  const fetch = recordingFetch((request) => {
+    const { method, url, headers, body } = request;
+    const security = securityResponse(state, request, { zone: "zone-1" });
+    if (security !== undefined) return security;
     const { hostname, pathname, search } = new URL(url);
     if (hostname === "shop-cms.example.test") {
       if (state.cms === "down") throw new TypeError("fetch failed");
@@ -271,6 +290,8 @@ function world(overrides = {}) {
       if (method === "GET" && pathname === "/api/servers/12/crontabs") {
         return { data: state.crontabs };
       }
+      const script = scripts({ method, pathname, body });
+      if (script) return script;
     }
     if (
       hostname === "account-1.r2.cloudflarestorage.com" &&
@@ -297,13 +318,14 @@ function world(overrides = {}) {
     }
     throw new Error(`Unexpected request: ${method} ${url}`);
   });
-  return { fetch, state };
+  const exec = recordingExec((call) => composerAudit(state)(call) ?? {});
+  return { fetch, exec, state };
 }
 
 async function check(overrides = {}, { env = SECRETS, argv = [] } = {}) {
-  const fixture = await createFixtureSite({ ops: OPS });
-  const { fetch, state } = world(overrides);
-  const result = await fixture.run(["site", "check", "--json", ...argv], { env, fetch });
+  const fixture = await createFixtureSite({ ops: OPS, files: CHECKOUT_FILES });
+  const { fetch, exec, state } = world(overrides);
+  const result = await fixture.run(["site", "check", "--json", ...argv], { env, fetch, exec });
   const report = JSON.parse(result.stdout);
   const byName = Object.fromEntries(report.checks.map((entry) => [entry.name, entry]));
   return { ...result, report, byName, fetch, state };
@@ -334,6 +356,9 @@ test("a commerce Site whose CMS, storefront, legal pages and media hold is ready
     "third-party-hosts",
     "upload",
     "wp-salts",
+    "db-grants",
+    "cms-proxied",
+    "login-rate-limit",
   ]) {
     assert.equal(byName[name]?.status, "ok", `${name}: ${byName[name]?.detail}`);
   }
@@ -350,10 +375,10 @@ test("a commerce Site whose CMS, storefront, legal pages and media hold is ready
 });
 
 test("the text report names the storefront, and never shows a secret", async () => {
-  const fixture = await createFixtureSite({ ops: OPS });
-  const { fetch } = world();
+  const fixture = await createFixtureSite({ ops: OPS, files: CHECKOUT_FILES });
+  const { fetch, exec } = world();
 
-  const result = await fixture.run(["site", "check"], { env: SECRETS, fetch });
+  const result = await fixture.run(["site", "check"], { env: SECRETS, fetch, exec });
 
   assert.equal(result.code, 0, result.stdout);
   for (const heading of ["CMS:", "Storefront:", "Consent and legal pages:", "Independent media:"]) {
@@ -556,11 +581,11 @@ test("GA4 on without the consent Runtime on the storefront is not ready", async 
 });
 
 test("--url checks another storefront origin", async () => {
-  const fixture = await createFixtureSite({ ops: OPS });
-  const { fetch } = world();
+  const fixture = await createFixtureSite({ ops: OPS, files: CHECKOUT_FILES });
+  const { fetch, exec } = world();
   const result = await fixture.run(
     ["site", "check", "--json", "--url", "https://shop.example.test"],
-    { env: SECRETS, fetch },
+    { env: SECRETS, fetch, exec },
   );
   assert.equal(result.code, 0, result.stdout);
 });

@@ -194,6 +194,12 @@ if (WP_ENV !== 'development') {
     Config::define('FORCE_SSL_ADMIN', true);
 }
 
+// The theme WordPress's installer activates, and falls back to when the
+// active one breaks: getquick-theme, not core's default (twentytwentyfive),
+// which no Site installs. The deploy activates the Site's theme
+// (deploy/ploi/admin.d/10-theme.sh) and requires getquick-theme installed.
+Config::define('WP_DEFAULT_THEME', 'getquick-theme');
+
 // Disable the plugin and theme file editor in the admin
 Config::define('DISALLOW_FILE_EDIT', true);
 

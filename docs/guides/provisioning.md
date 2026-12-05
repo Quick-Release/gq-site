@@ -222,7 +222,31 @@ deploy activates them after `wordpress.plugins`. A deploy whose
 `composer.lock` lacks them fails before the database update and names the
 `pnpm cms:composer:update` to run. `gq site check` reads the Ploi site's
 `.env` for the WordPress keys and salts (`wp-salts`: each set, not
-`replace-me`, 32+ characters; values never shown).
+`replace-me`, 32+ characters; values never shown), checks the CMS's files
+and its database user's grants, runs `composer audit`, and checks that the
+CMS hostname is proxied with a sign-in rate limit; the CI Worker runs those
+checks every day (see [Scheduled security check](#scheduled-security-check)).
+
+The grants (`db-grants`) come from the same read-only Ploi script as the
+integrity checks, which runs `wp db query 'SHOW GRANTS FOR CURRENT_USER()'`
+and strips each grant to its privileges and target on the server, so no
+user, host or password hash leaves it. A global privilege (`SUPER`, `FILE`,
+anything on `*.*` but `USAGE`), one on another database, `PROXY` or
+`WITH GRANT OPTION` fails; more than WordPress needs on its own database
+(`SELECT`, `INSERT`, `UPDATE`, `DELETE`, `CREATE`, `DROP`, `ALTER`, `INDEX`,
+plus the harmless `CREATE TEMPORARY TABLES`, `LOCK TABLES`, `REFERENCES`,
+`CREATE VIEW`, `SHOW VIEW`, `TRIGGER`), such as the `ALL PRIVILEGES` Ploi
+grants, only warns. To narrow it, as the server's MySQL root (the user and
+host are the ones `SHOW GRANTS` names there):
+
+```sql
+REVOKE ALL PRIVILEGES ON `<DB_NAME>`.* FROM '<DB_USER>'@'<host>';
+GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, ALTER, INDEX
+  ON `<DB_NAME>`.* TO '<DB_USER>'@'<host>';
+```
+
+Recreating the user from Ploi (`gq ploi provision`'s `database-credentials`
+step) gives it `ALL PRIVILEGES` again.
 
 The site's deploy script is the other half of the contract: it reads
 `$ARCHIVE_URL` and `$COMPOSER_AUTH`, deploys the paths in
@@ -350,6 +374,7 @@ pnpm exec gq sync          # ships deploy/ploi/db-backup.sh and the scripts belo
 pnpm cf:backups            # gq cloudflare backups: the bucket, its rule, both keys
 pnpm push fix              # a CMS release puts db-backup.sh on the server
 pnpm ploi:backups          # gq ploi backups: GQ_DB_BACKUP_* and the crontab
+pnpm ci:deploy             # the daily security check gets BACKUPS_R2_*
 pnpm db:restore-test       # once the first backup is there
 pnpm site:check            # db-backup and db-restore-test, in Security
 ```
@@ -400,7 +425,9 @@ days or there is none, and fails readiness when the latest one failed.
 `gq site check` fails readiness (`db-backup`, in Security) when the newest
 dump is missing or older than 26 hours, the bucket isn't one of its own, or
 the operators' key is missing; with `--alert`, those go to the fleet's Discord
-channel.
+channel. Both checks are in the Security area, so the CI Worker's
+[scheduled security check](#scheduled-security-check) runs them daily with
+the `BACKUPS_R2_*` `pnpm ci:deploy` binds.
 
 ## Cloudflare provisioning and CI
 
@@ -441,6 +468,33 @@ read:
   were cached without the header. GQ Design itself stores font files with
   `Cache-Control: public, max-age=31536000, immutable`; other media keep
   theirs.
+- `cloudflare cms-edge`: the CMS's edge (gq-platform ADR 0017). With a
+  1-hour token (Zone Read, Zone Settings Read, DNS Write and Zone WAF Write on
+  `cloudflare.zoneId`, deleted after) it proxies (orange-clouds) the
+  `domains.admin` A/AAAA/CNAME records, and adds the zone's
+  `getquick-cms-login` rate-limiting rule: `/wp-login.php`,
+  `/wp/wp-login.php`, `/xmlrpc.php` and `/wp/xmlrpc.php`, counted per IP and
+  blocked when over (5 requests in 10 seconds, blocked 10 seconds, on a Free
+  zone, the most its plan allows; 10 a minute, blocked 10 minutes, on a paid
+  one). It then stores "CMS Edge Check" (Zone Read, DNS Read and Zone WAF Read
+  on the zone only) → `CLOUDFLARE_EDGE_CHECK_API_TOKEN`, which `gq site check`
+  reads the records and the rule with (`cms-proxied`, `login-rate-limit`). It
+  never creates a DNS record, refuses to proxy while the zone's SSL/TLS mode
+  is Off or Flexible (set Full (strict): Ploi's certificate keeps renewing
+  through the proxy), leaves a rule made by hand that already limits
+  `wp-login.php` alone, and refuses a `domains.admin` outside
+  `cloudflare.zoneName`, whose sign-in only gq-config's failed-login
+  throttling limits (`gq site check` warns). A Free zone has one
+  rate-limiting rule and a Pro zone two: Cloudflare's refusal is shown when
+  they are taken. Once the CMS is proxied, its `REMOTE_ADDR` is a Cloudflare
+  edge address. gq-config's failed-login throttling trusts Cloudflare's
+  published edge ranges and reads the visitor's address from
+  `CF-Connecting-IP` itself, so throttling needs nothing on the server.
+  Restoring the visitor's address on the server (nginx's `real_ip` module
+  with Cloudflare's ranges and `real_ip_header CF-Connecting-IP`) is still
+  recommended, so access logs and other plugins see visitors rather than
+  Cloudflare. Requests through the proxy carry at most 100 MB (Free and Pro)
+  and time out after 100 seconds.
 - `cloudflare ci`: "Artifacts" → `ARTIFACTS_API_TOKEN`, the `ci.backupBucket`
   bucket and "CI Backups R2" → `CI_BACKUP_R2_*`, "CI Deploy" →
   `CI_DEPLOY_API_TOKEN`, and the `artifacts` namespace and repository. The
@@ -482,7 +536,10 @@ these commands deploy and connect it:
   the fleet's, read from GQ Platform `ops` at use: after either is rotated
   there, run `ci deploy` again. It refuses, before Wrangler runs, when one is
   missing, saying which come from GQ Platform `ops` and why gq couldn't read
-  them. `ci runs` lists the Worker's CI Workflow runs.
+  them. It also binds the fleet's security webhook,
+  `GQ_SECURITY_DISCORD_WEBHOOK_URL`, from GQ Platform `ops` for the
+  [scheduled security check](#scheduled-security-check); without it the
+  deploy goes on and says why. `ci runs` lists the Worker's CI Workflow runs.
 - `github setup --app` connects the Site through the GETQUICK CI App
   ([below](#github-credentials-the-getquick-ci-app)): no token to paste.
 - `github setup` without `--app` stores a generated `GITHUB_WEBHOOK_SECRET`
@@ -496,6 +553,72 @@ these commands deploy and connect it:
   URL would run the pre-push hook twice. As
   the helper, `get` answers that host only with a read-only git token that
   expires in an hour; nothing is stored.
+
+### Scheduled security check
+
+Every Site's CI Worker checks the production CMS's security once a day
+([gq-platform ADR 0017](https://github.com/Quick-Release/gq-platform/blob/main/docs/adr/0017-cms-security-baseline.md)).
+A cron in `infra/ci/wrangler.jsonc`, at a UTC minute between 03:00 and 04:59
+that the project's name picks, starts the `SecurityCheck` Workflow
+(`infra/ci/security.ts`) on the default branch's latest commit in Artifacts.
+It runs CI's install step (a cache hit when CI already installed that
+lockfile), then:
+
+```sh
+pnpm exec gq site check --security --alert
+```
+
+`--security` runs only `gq site check`'s Security area, which needs only the
+Worker's `PLOI_API_TOKEN`, `COMPOSER_AUTH` and, for the edge checks,
+`CLOUDFLARE_EDGE_CHECK_API_TOKEN` and, for the backup checks, the backups
+bucket's `BACKUPS_R2_ACCESS_KEY_ID` / `BACKUPS_R2_SECRET_ACCESS_KEY` (see
+[the checks](#security-checks)). `pnpm ci:deploy` binds the edge token and
+the backups key from Sigillo staging once `gq cloudflare cms-edge` and
+`gq cloudflare backups` have stored them there; until then those checks
+fail, and alert, every day. When a check fails, `--alert` posts the
+failed checks to the fleet's Discord channel through the Worker's
+`GQ_SECURITY_DISCORD_WEBHOOK_URL`, and the run fails. It is never retried, so
+an alert is posted once. An offboarded Site checks nothing. Nothing in the
+Worker can read Sigillo: like `COMPOSER_AUTH`, the webhook is the fleet's,
+read from GQ Platform `ops` by `pnpm ci:deploy` with your own login and kept
+as a Worker secret. After it is rotated there, run `pnpm ci:deploy` on every
+Site.
+
+To adopt it, an existing Site bumps `@getquick/site`, runs `gq sync`
+(it writes `infra/ci/security.ts` and updates the Worker's other files), and
+runs `pnpm ci:deploy` as an operator who can read GQ Platform `ops`. The
+Workflow's runs are listed with
+`wrangler workflows instances list <ci.worker>-security` in `infra/ci`.
+Run the same check by hand with
+`gq sigillo run staging -- gq site check --security` (add `--alert` to post
+failures); `pnpm site:check` runs it with every other check.
+
+#### Security checks
+
+| Check                 | Fails when                                                                                                                                                                                                                                   |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `wp-salts`            | a WordPress key or salt in the Ploi site's `.env` is missing, `replace-me` or under 32 characters (names and lengths only)                                                                                                                   |
+| `wp-core-checksums`   | `wp core verify-checksums` finds a core file that differs from WordPress.org's for its version, or one added (the deploy's deleted `readme.html`, `license.txt`, `wp-config-sample.php` are left out)                                        |
+| `wp-plugin-checksums` | `wp plugin verify-checksums --all` finds a WordPress.org plugin's file changed, added or missing. Plugins WordPress.org has no checksums for (GETQUICK's) are skipped, and so are the plugins the Site patches (`apps/cms/patches/<plugin>`) |
+| `wp-plugins-themes`   | `web/app/plugins`, `themes` or `mu-plugins` holds something neither the deployed `composer.lock` nor the Site's own `apps/cms/web/app` has, misses one `composer.lock` has, or Composer installed another version                            |
+| `uploads-php`         | `web/app/uploads` holds a PHP file (`.php`, `.phtml`, `.phar` and the like; an empty "Silence is golden" `index.php` is allowed)                                                                                                             |
+| `composer-audit`      | `composer audit --locked --no-dev` finds a security advisory for a package in the Site's `apps/cms/composer.lock`                                                                                                                            |
+| `db-grants`           | the CMS's database user has a global privilege, one on another database, `PROXY` or `WITH GRANT OPTION` (more than WordPress needs on its own database only warns; privileges only, never credentials)                                       |
+| `cms-proxied`         | a `domains.admin` A, AAAA or CNAME record in `cloudflare.zoneId` is DNS only, or there is none                                                                                                                                               |
+| `login-rate-limit`    | no enabled rate-limiting rule in the zone limits `wp-login.php` (`gq cloudflare cms-edge` adds one)                                                                                                                                          |
+| `db-backup`           | the newest scheduled database backup in `backups.bucket` is missing or older than 26 hours, the bucket is the releases, media or CI one, or `BACKUPS_R2_*` is missing ([scheduled backups](#scheduled-database-backups))                     |
+| `db-restore-test`     | the latest restore test recorded by `gq db restore-test` failed (none, or one older than 35 days, only warns)                                                                                                                                |
+
+The four integrity checks and `db-grants` come from one read-only Ploi
+script, run as the CMS's system user; it reports paths, package names,
+versions and stripped grants only. A
+failed one is treated as a compromise until shown otherwise: its action says
+what to do. `composer audit` asks the advisory databases of the CMS's
+Composer repositories: Packagist's covers PHP libraries (Guzzle, phpdotenv,
+Composer's own dependencies); `repo.wp-packages.org` publishes none, so
+WordPress plugins and themes have no vulnerability feed here yet. An advisory
+the Site has judged not to apply goes in `apps/cms/composer.json`'s audit
+ignore list (`config.audit.ignore`), with why.
 
 ### GitHub credentials: the GETQUICK CI App
 

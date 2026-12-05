@@ -23,6 +23,13 @@ import {
   backupObjects,
 } from "../support/backups-bucket.mjs";
 import { createFixtureSite, recordingExec, recordingFetch } from "../support/fixture-site.mjs";
+import { EDGE_CHECK_TOKEN, securityResponse, securityState } from "../support/security-world.mjs";
+import {
+  CHECKOUT_FILES,
+  cleanIntegrity,
+  composerAudit,
+  ploiScripts,
+} from "../support/security-checks.mjs";
 
 const OPS = Object.freeze({
   schemaVersion: 1,
@@ -32,7 +39,7 @@ const OPS = Object.freeze({
   ploi: { serverId: "12", siteId: "34", systemUser: "fixture", database: "fixture_db" },
   ...BACKUPS_OPS,
   media: { bucket: "fixture-media", domain: "media.example.test" },
-  cloudflare: { accountId: "account-1" },
+  cloudflare: { accountId: "account-1", zoneId: "zone-1", zoneName: "example.test" },
   wordpress: { plugins: ["gq-design", "wp-graphql", "wpgraphql-blocks", "s3-uploads"] },
 });
 
@@ -45,6 +52,7 @@ const SECRETS = Object.freeze({
   FRONTEND_REFRESH_TOKEN: "fixture-refresh-token-0123456789abcdef0123",
   PUBLICATION_EVENT_SECRET: "fixture-event-signing-key-0123456789abcdef",
   ...BACKUPS_SECRETS,
+  CLOUDFLARE_EDGE_CHECK_API_TOKEN: EDGE_CHECK_TOKEN,
 });
 
 const CRONTAB = Object.freeze({
@@ -91,6 +99,9 @@ const WP_SALTS = Object.freeze(
 // What `gq ploi provision`, `gq ploi media`, `gq ploi fonts` and `gq ploi events` leave in the
 // Ploi site's .env.
 const CMS_ENV = [
+  "DB_NAME='fixture'",
+  "DB_USER='fixture'",
+  "DB_PASSWORD='fixture-db-password-value'",
   "WP_HOME='https://admin.example.test'",
   "GETQUICK_FRONTEND_URL='https://www.example.test'",
   `PUBLICATION_EVENT_SECRET='${SECRETS.PUBLICATION_EVENT_SECRET}'`,
@@ -164,10 +175,20 @@ function world(overrides = {}) {
     webhookStatus: 204,
     // The backups bucket: a fresh backup and a recent passed restore test.
     backups: backupObjects({ database: "fixture_db" }),
+    ...securityState({ host: "admin.example.test", database: "fixture" }),
+    // The integrity script's report (null: it prints none), the scripts
+    // sent, and composer audit's advisories by package.
+    integrity: cleanIntegrity(),
+    scripts: [],
+    advisories: {},
     ...overrides,
   };
+  const scripts = ploiScripts(state, { project: "fixture" });
 
-  const fetch = recordingFetch(({ method, url, headers, body }) => {
+  const fetch = recordingFetch((request) => {
+    const { method, url, headers, body } = request;
+    const security = securityResponse(state, request, { zone: "zone-1" });
+    if (security !== undefined) return security;
     const { hostname, pathname, search } = new URL(url);
     if (hostname === "admin.example.test") {
       if (state.cms === "down") throw new TypeError("fetch failed");
@@ -308,6 +329,8 @@ function world(overrides = {}) {
       if (method === "GET" && pathname === "/api/servers/12/crontabs") {
         return { data: state.crontabs };
       }
+      const script = scripts({ method, pathname, body });
+      if (script) return script;
     }
     if (hostname === "discord.com") {
       // The fleet's security webhook (gq site check --alert).
@@ -341,13 +364,14 @@ function world(overrides = {}) {
     }
     throw new Error(`Unexpected request: ${method} ${url}`);
   });
-  return { fetch, state };
+  const exec = recordingExec((call) => composerAudit(state)(call) ?? {});
+  return { fetch, exec, state };
 }
 
 async function check(overrides = {}, { env = SECRETS, argv = [], ops = OPS } = {}) {
-  const fixture = await createFixtureSite({ ops });
-  const { fetch, state } = world(overrides);
-  const result = await fixture.run(["site", "check", "--json", ...argv], { env, fetch });
+  const fixture = await createFixtureSite({ ops, files: CHECKOUT_FILES });
+  const { fetch, exec, state } = world(overrides);
+  const result = await fixture.run(["site", "check", "--json", ...argv], { env, fetch, exec });
   const report = JSON.parse(result.stdout);
   const byName = Object.fromEntries(report.checks.map((entry) => [entry.name, entry]));
   return { ...result, report, byName, fetch, state };
@@ -377,6 +401,9 @@ test("a provisioned, prepared and reconciled Site with independent media is read
     "third-party-hosts",
     "upload",
     "wp-salts",
+    "db-grants",
+    "cms-proxied",
+    "login-rate-limit",
   ]) {
     assert.equal(byName[name]?.status, "ok", `${name}: ${byName[name]?.detail}`);
   }
@@ -387,10 +414,10 @@ test("a provisioned, prepared and reconciled Site with independent media is read
 });
 
 test("the report never shows a secret, and the text report groups the checks", async () => {
-  const fixture = await createFixtureSite({ ops: OPS });
-  const { fetch } = world();
+  const fixture = await createFixtureSite({ ops: OPS, files: CHECKOUT_FILES });
+  const { fetch, exec } = world();
 
-  const result = await fixture.run(["site", "check"], { env: SECRETS, fetch });
+  const result = await fixture.run(["site", "check"], { env: SECRETS, fetch, exec });
 
   assert.equal(result.code, 0, result.stdout);
   for (const heading of [
@@ -418,13 +445,15 @@ for (const graphqlPath of [undefined, "/wp/graphql", "/graphql"]) {
       GQ_AUTH_AUTOMATION_CLIENT_SECRET: "access-automation-secret",
     };
     const path = graphqlPath ?? "/wp/graphql";
-    const { fetch } = world({ graphqlPath: path });
+    const { fetch, exec } = world({ graphqlPath: path });
     const fixture = await createFixtureSite({
       ops: { ...OPS, wordpress: { ...OPS.wordpress, ...(graphqlPath ? { graphqlPath } : {}) } },
+      files: CHECKOUT_FILES,
     });
     const checked = await fixture.run(["site", "check", "--json"], {
       env: { ...SECRETS, ...access },
       fetch,
+      exec,
     });
     assert.equal(checked.code, 0, checked.stderr);
     const queries = fetch.requests.filter(({ body }) => body?.includes('"query"'));
@@ -1137,10 +1166,10 @@ test("weak, placeholder or missing WordPress keys and salts fail by name and len
     ...CMS_ENV.filter((line) => !Object.hasOwn(WP_SALTS, line.split("=")[0])),
     ...Object.entries(weak).map(([name, value]) => `${name}='${value}'`),
   ].join("\n")}\n`;
-  const fixture = await createFixtureSite({ ops: OPS });
-  const { fetch } = world({ cmsEnv });
+  const fixture = await createFixtureSite({ ops: OPS, files: CHECKOUT_FILES });
+  const { fetch, exec } = world({ cmsEnv });
 
-  const json = await fixture.run(["site", "check", "--json"], { env: SECRETS, fetch });
+  const json = await fixture.run(["site", "check", "--json"], { env: SECRETS, fetch, exec });
   const salts = JSON.parse(json.stdout).checks.find(({ name }) => name === "wp-salts");
   assert.equal(json.code, 1);
   assert.equal(salts.area, "security");
@@ -1151,9 +1180,11 @@ test("weak, placeholder or missing WordPress keys and salts fail by name and len
   );
   assert.match(salts.action, /32 or more characters/u);
 
+  const again = world({ cmsEnv });
   const text = await fixture.run(["site", "check"], {
     env: SECRETS,
-    fetch: world({ cmsEnv }).fetch,
+    fetch: again.fetch,
+    exec: again.exec,
   });
   assert.match(text.stdout, /\nSecurity:\n {2}✗ wp-salts: AUTH_KEY is still/u);
   for (const value of Object.values(weak)) {
@@ -1251,6 +1282,123 @@ test("backups kept in the releases bucket, or without a key to list them, aren't
   assert.match(unset.byName["db-backup"].detail, /gq.ops.json needs backups.bucket/u);
 });
 
+test("the database user's grants come from the integrity script, the one Ploi script a check runs", async () => {
+  const { code, byName, state } = await check();
+
+  assert.equal(code, 0);
+  assert.equal(byName["db-grants"].area, "security");
+  assert.equal(
+    byName["db-grants"].detail,
+    "the CMS's database user has SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, ALTER, INDEX on fixture only, nothing global",
+  );
+  assert.equal(state.scripts.length, 1);
+  assert.equal(state.scripts[0].user, "fixture");
+  assert.match(state.scripts[0].content, /SHOW GRANTS FOR CURRENT_USER\(\)/u);
+  assert.match(state.scripts[0].content, /wp core verify-checksums/u);
+});
+
+test("a database user with global privileges, or another database's, isn't ready; credentials are never shown", async () => {
+  const { code, byName, stdout } = await check({
+    grants: [
+      "GRANT FILE, SUPER ON *.*",
+      "GRANT ALL PRIVILEGES ON `fixture`.*",
+      "GRANT SELECT ON `other_site`.*",
+    ],
+  });
+
+  assert.equal(code, 1);
+  assert.equal(byName["db-grants"].status, "not-ready");
+  assert.equal(
+    byName["db-grants"].detail,
+    "the CMS's database user has global FILE, SUPER on *.*; SELECT on another database, `other_site`.* (privileges only, no credentials shown)",
+  );
+  assert.match(
+    byName["db-grants"].action,
+    /only SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, ALTER, INDEX on fixture\.\*/u,
+  );
+  assert.ok(!stdout.includes("fixture-db-password-value"));
+});
+
+test("Ploi's ALL PRIVILEGES on the Site's own database only warns: the Site stays ready", async () => {
+  const { code, byName } = await check({
+    grants: ["GRANT USAGE ON *.*", "GRANT ALL PRIVILEGES ON `fixture`.*"],
+  });
+
+  assert.equal(code, 0);
+  assert.equal(byName["db-grants"].status, "warn");
+  assert.equal(
+    byName["db-grants"].detail,
+    "the CMS's database user: ALL PRIVILEGES on fixture, more than WordPress needs",
+  );
+});
+
+test("grants WP-CLI can't list, or a script that never ran, leave the privileges unknown", async () => {
+  const failed = await check({ grantsExit: 1 });
+  assert.equal(failed.code, 1);
+  assert.match(failed.byName["db-grants"].detail, /WP-CLI on the CMS's server couldn't list/u);
+
+  const env = { ...SECRETS };
+  delete env.PLOI_API_TOKEN;
+  const none = await check({}, { env });
+  assert.equal(none.byName["db-grants"].status, "not-ready");
+  assert.match(none.byName["db-grants"].detail, /can't be read without PLOI_API_TOKEN/u);
+});
+test("a CMS hostname that is DNS only, or a zone without a sign-in rate limit, isn't ready", async () => {
+  const { code, byName } = await check({
+    dnsRecords: [
+      { id: "r1", type: "A", name: "admin.example.test", content: "203.0.113.10", proxied: false },
+    ],
+    rateLimit: null,
+  });
+
+  assert.equal(code, 1);
+  assert.equal(byName["cms-proxied"].status, "not-ready");
+  assert.match(byName["cms-proxied"].detail, /A record is DNS only/u);
+  assert.match(byName["cms-proxied"].action, /gq cloudflare cms-edge/u);
+  assert.equal(byName["login-rate-limit"].status, "not-ready");
+  assert.match(
+    byName["login-rate-limit"].detail,
+    /no enabled rate-limiting rule .* wp-login\.php/u,
+  );
+});
+
+test("the edge checks report the proxied hostname and the sign-in rule's limits", async () => {
+  const { byName } = await check();
+
+  assert.equal(byName["cms-proxied"].detail, "admin.example.test is proxied through Cloudflare");
+  assert.match(
+    byName["login-rate-limit"].detail,
+    /: 5 requests per 10s per IP on wp-login\.php and xmlrpc\.php, then block for 10s$/u,
+  );
+});
+
+test("without the edge check token, or a CMS hostname with no record, the edge isn't ready", async () => {
+  const env = { ...SECRETS };
+  delete env.CLOUDFLARE_EDGE_CHECK_API_TOKEN;
+  const missing = await check({}, { env });
+  for (const name of ["cms-proxied", "login-rate-limit"]) {
+    assert.equal(missing.byName[name].status, "not-ready");
+    assert.match(missing.byName[name].detail, /without CLOUDFLARE_EDGE_CHECK_API_TOKEN/u);
+  }
+
+  const none = await check({ dnsRecords: [] });
+  assert.match(
+    none.byName["cms-proxied"].detail,
+    /no A, AAAA or CNAME record for admin\.example\.test/u,
+  );
+});
+
+test("a CMS hostname outside the Site's zone only warns: gq-config's throttling is its limit", async () => {
+  const ops = { ...OPS, cloudflare: { ...OPS.cloudflare, zoneName: "elsewhere.test" } };
+  const { code, byName } = await check({}, { ops });
+
+  assert.equal(code, 0);
+  for (const name of ["cms-proxied", "login-rate-limit"]) {
+    assert.equal(byName[name].status, "warn");
+    assert.match(byName[name].detail, /isn't in the Site's Cloudflare zone \(elsewhere\.test\)/u);
+  }
+});
+
 const SIGILLO = Object.freeze({
   apiUrl: "https://secrets.example.test",
   projectId: "PROJECT123",
@@ -1264,12 +1412,17 @@ async function alertCheck(overrides = {}, { webhook = WEBHOOK, failing = false, 
   const fixture = await createFixtureSite({
     ops: { ...OPS, sigillo: SIGILLO },
     files: {
+      ...CHECKOUT_FILES,
       "package.json": `${JSON.stringify({ devDependencies: { sigillo: "0.13.0" } })}\n`,
       "node_modules/.bin/sigillo": "#!/bin/sh\n",
     },
   });
   const { fetch, state } = world(overrides);
-  const exec = recordingExec(({ args }) => {
+  const audit = composerAudit(state);
+  const exec = recordingExec((call) => {
+    const audited = audit(call);
+    if (audited) return audited;
+    const { args } = call;
     if (failing) return { code: 1, stderr: `denied for ${WEBHOOK}` };
     if (args[0] === "secrets" && args[1] === "get")
       return { stdout: webhook ? `${webhook}\n` : "" };
@@ -1326,7 +1479,11 @@ test("--alert sends nothing, and reads no webhook, when the security checks pass
 
   assert.equal(code, 0);
   assert.deepEqual(state.alerts, []);
-  assert.deepEqual(exec.calls, []);
+  // composer audit ran; Sigillo never did.
+  assert.deepEqual(
+    exec.calls.map(({ command }) => command),
+    ["composer"],
+  );
 });
 
 test("an alert that can't be sent is reported without the URL, and the check still fails", async () => {

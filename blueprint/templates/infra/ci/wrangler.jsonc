@@ -4,7 +4,8 @@
   // sandbox containers built from ./Dockerfile. A site on GitHub has its pushes
   // reach Artifacts through the GitHub webhook (workers.dev URL, HMAC-verified)
   // and the Mirror Workflow (mirror.ts); an Artifacts-only site, with an empty
-  // GITHUB_REPOSITORY, pushes to Artifacts itself. Deployed with `pnpm ci:deploy`.
+  // GITHUB_REPOSITORY, pushes to Artifacts itself. A daily cron runs the
+  // security check (security.ts). Deployed with `pnpm ci:deploy`.
   "$schema": "../../node_modules/wrangler/config-schema.json",
   "name": "{{ci.worker}}",
   "main": "src/index.ts",
@@ -44,8 +45,16 @@
       "binding": "MIRROR_WORKFLOW",
       "class_name": "Mirror",
     },
+    {
+      "name": "{{ci.worker}}-security",
+      "binding": "SECURITY_WORKFLOW",
+      "class_name": "SecurityCheck",
+    },
   ],
   "triggers": {
+    // The daily security check (security.ts), at a UTC minute between 03:00
+    // and 04:59 that the project's name picks, so Sites don't all run at once.
+    "crons": ["{{securitySchedule}}"],
     "events": [
       {
         "type": "cf.artifacts.repo.pushed",
