@@ -26,8 +26,8 @@ access model and the GDPR roles, with primary sources.
 - A **separate capability** from Plugin telemetry. ADR 0016 and `gq-telemetry`
   stay personal-data-free and staff-only. An activity log breaks ADR 0016
   decisions 3, 4, 6 and 7, so it gets its own gq-platform ADR.
-- **Capture already exists.** gq-site installs Simple History (pinned 5.35.0)
-  on every new Site, and gq-config already writes audit entries into it. Keep
+- **Capture already exists.** gq-site installs Simple History (pinned 5.37.0 on
+  2026-12-08) on every new Site, and gq-config already writes audit entries into it. Keep
   Simple History as the on-Site capture layer.
 - **Gaps:** WooCommerce coverage, an off-Site copy, and a review surface.
 - **Shape:** a forwarder in gq-config listens to `simple_history/log/inserted`
@@ -66,7 +66,7 @@ access model and the GDPR roles, with primary sources.
 | Repo                    | Handoff                                                                                                                                         | Scope                                                              |
 | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
 | gq-platform             | [`docs/adoption/site-activity-log/README.md`](https://github.com/Quick-Release/gq-platform/blob/main/docs/adoption/site-activity-log/README.md) | ADR, ownership and adoption plan (start here)                      |
-| **gq-site** (this repo) | [`docs/plans/site-activity-log.md`](https://github.com/Quick-Release/gq-site/blob/main/docs/plans/site-activity-log.md)                         | Simple History on every Site, per-Site credential, Site ID mapping |
+| **gq-site** (this repo) | [`docs/plans/site-activity-log.md`](./site-activity-log.md)                                                                                     | Simple History on every Site, per-Site credential, Site ID mapping |
 | gq-config               | [`docs/plans/site-activity-log.md`](https://github.com/Quick-Release/gq-config/blob/main/docs/plans/site-activity-log.md)                       | On-Site forwarder                                                  |
 | gq-ecommerce            | [`docs/plans/site-activity-log.md`](https://github.com/Quick-Release/gq-ecommerce/blob/main/docs/plans/site-activity-log.md)                    | WooCommerce order, customer and store loggers                      |
 | gq-payments             | [`docs/plans/site-activity-log.md`](https://github.com/Quick-Release/gq-payments/blob/main/docs/plans/site-activity-log.md)                     | Payment and refund loggers                                         |
@@ -75,7 +75,7 @@ access model and the GDPR roles, with primary sources.
 ## This repo's part
 
 gq-site's Blueprint already installs and pins Simple History (`src/sync/new.mjs`
-and `blueprint/templates/apps/cms/composer.json`, version 5.35.0) and
+and `blueprint/templates/apps/cms/composer.json`, version 5.37.0 on 2026-12-08) and
 provisions per-Site secrets. The research proposes it owns:
 
 - **Fleet coverage.** Only new Sites get Simple History from the Blueprint.
