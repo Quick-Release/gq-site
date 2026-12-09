@@ -68,10 +68,8 @@ accumulate, don't pre-fill it with speculative content.
 
 ## Agent skills
 
-Project skills live in [`.agents/skills/`](.agents/skills/), the single
-source for every agent: pi reads it natively, and `.claude/skills` is a
-committed symlink to it for Claude Code. Add or edit skills there only —
-don't recreate `.pi/skills` or a real `.claude/skills` directory.
+Agent skills are installed globally in `~/.agents/skills/`. Edit skills there;
+user-level harness links share the same files across projects.
 
 ### Issue tracker
 

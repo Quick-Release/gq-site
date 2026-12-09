@@ -208,10 +208,6 @@
       "variants": ["content"]
     },
     {
-      "path": ".claude/skills",
-      "symlink": "../.agents/skills"
-    },
-    {
       "path": "apps/frontend/src/routes/gq.consent.$.ts",
       "template": "templates/tanstack/apps/frontend/src/routes/gq.consent.$.ts",
       "framework": "tanstack",

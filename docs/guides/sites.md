@@ -54,8 +54,9 @@ The fully generated files are the toolchain pins (`.mise.toml`, `.nvmrc`), the G
 (`.vite-hooks/pre-commit` formats and lints staged files, `pre-push` runs
 `pnpm verify`), the staged lint/format config (`vite.config.ts`), the
 READMEs of `docs/adr`, `docs/plans`, `docs/research` and `docs/agents`, the
-agent reference docs in `docs/agents`, and the `.claude/skills` symlink to
-`../.agents/skills`. A site's own ADRs, plans and research beside those
+agent reference docs in `docs/agents`. Agent skills are installed globally in
+`~/.agents/skills/`; the blueprint creates no repository-local skill link.
+A site's own ADRs, plans and research beside those
 READMEs are site-owned. The site's deploy wiring is fully generated too:
 the Cloudflare CI Worker (`infra/ci`: its Wrangler config, CI and mirror
 Workflows, webhook, release check and sandbox image), the Frontend deploy

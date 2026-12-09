@@ -3,17 +3,7 @@
 // installed blueprint, without touching what the site owns, a hand edit, the
 // network or a provider.
 import assert from "node:assert/strict";
-import {
-  chmod,
-  lstat,
-  mkdir,
-  readdir,
-  readFile,
-  readlink,
-  rm,
-  symlink,
-  writeFile,
-} from "node:fs/promises";
+import { chmod, lstat, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import test from "node:test";
 
@@ -33,9 +23,7 @@ const PRE_PUSH = [
   "pnpm verify",
   "",
 ].join("\n");
-const SKILLS = ".claude/skills";
 const MANAGED_PATHS = [
-  ".claude/skills",
   ".mise.toml",
   ".nvmrc",
   ".vite-hooks/pre-commit",
@@ -176,8 +164,8 @@ test("gq new writes a v1 manifest, the managed files and the lock, then runs git
   }
   assert.match(await readSite(root, "vite.config.ts"), /^ {2}staged: \{$/mu);
   assert.match(await readSite(root, "docs/adr/README.md"), /^# Architecture Decision Records$/mu);
-  assert.equal((await lstat(join(root, SKILLS))).isSymbolicLink(), true);
-  assert.equal(await readlink(join(root, SKILLS)), "../.agents/skills");
+  await assert.rejects(lstat(join(root, ".claude/skills")), { code: "ENOENT" });
+  await assert.rejects(lstat(join(root, ".agents/skills")), { code: "ENOENT" });
 
   const lock = JSON.parse(await readSite(root, "gq.lock.json"));
   assert.deepEqual(Object.keys(lock), [
@@ -191,10 +179,9 @@ test("gq new writes a v1 manifest, the managed files and the lock, then runs git
   assert.equal(lock.gq, VERSION);
   assert.equal(lock.schemaVersion, 1);
   assert.deepEqual(Object.keys(lock.files), MANAGED_PATHS);
-  for (const path of MANAGED_PATHS.filter((path) => path !== SKILLS)) {
+  for (const path of MANAGED_PATHS) {
     assert.equal(lock.files[path], hash(await readFile(join(root, path))), path);
   }
-  assert.match(lock.files[SKILLS], /^sha256:[0-9a-f]{64}$/u);
   assert.equal(
     result.stdout.slice(0, result.stdout.indexOf("\nNext,")),
     [
@@ -364,13 +351,10 @@ test("gq sync regenerates a deleted managed file", async () => {
   assert.equal(await readSite(site.root, ".mise.toml"), MISE);
 });
 
-test("a local edit to any managed file, or a retargeted symlink, stops gq sync", async () => {
+test("a local edit to any managed file stops gq sync", async () => {
   const site = await newSite();
   for (const path of MANAGED_PATHS) {
-    if (path === SKILLS) {
-      await rm(join(site.root, path));
-      await symlink("../skills", join(site.root, path));
-    } else await writeFile(join(site.root, path), `${await readSite(site.root, path)}local\n`);
+    await writeFile(join(site.root, path), `${await readSite(site.root, path)}local\n`);
   }
   const before = await snapshot(site.root);
 
@@ -389,71 +373,37 @@ test("a local edit to any managed file, or a retargeted symlink, stops gq sync",
   }
 });
 
-test("a retargeted agent-skills symlink shows as a diff of its targets", async () => {
+test("gq sync leaves global skill discovery outside the repository", async () => {
   const site = await newSite();
-  await rm(join(site.root, SKILLS));
-  await symlink("../skills", join(site.root, SKILLS));
-
-  const result = await site.run(["sync"]);
-
-  assert.equal(result.code, 1);
-  assert.equal(
-    result.stdout,
-    [
-      "gq.ops.json: up to date (schema v1).",
-      ".claude/skills: edited since gq last wrote it (gq.lock.json); gq sync would write:",
-      "--- .claude/skills",
-      "+++ .claude/skills (gq sync)",
-      "@@ -1,1 +1,1 @@",
-      "-symlink -> ../skills",
-      "+symlink -> ../.agents/skills",
-      "",
-    ].join("\n"),
-  );
-  assert.equal(await readlink(join(site.root, SKILLS)), "../skills");
-});
-
-test("a directory in place of the agent-skills symlink counts as edited", async () => {
-  const site = await newSite();
-  await rm(join(site.root, SKILLS));
-  await mkdir(join(site.root, SKILLS, "tdd"), { recursive: true });
-  await writeFile(join(site.root, SKILLS, "tdd", "SKILL.md"), "# TDD\n");
-  const before = await snapshot(site.root);
-
-  const result = await site.run(["sync"]);
-
-  assert.equal(result.code, 1);
-  assert.match(result.stdout, /^-directory\n\+symlink -> \.\.\/\.agents\/skills$/mu);
-  assert.deepEqual(await snapshot(site.root), before);
-});
-
-test("without a lock, a directory in place of the agent-skills symlink counts as edited", async () => {
-  const site = await createFixtureSite({
-    ops: { schemaVersion: 1, project: "acme", variant: "content" },
-    files: { ".claude/skills/tdd/SKILL.md": "# TDD\n" },
-  });
-  const before = await snapshot(site.root);
-
-  const result = await site.run(["sync"]);
-
-  assert.equal(result.code, 1);
-  assert.match(result.stdout, /^\.claude\/skills: edited since gq last wrote it/mu);
-  assert.deepEqual(await snapshot(site.root), before);
-});
-
-test("gq sync recreates a deleted agent-skills symlink, and keeps it on the next sync", async () => {
-  const site = await newSite();
-  await rm(join(site.root, SKILLS));
+  const lockPath = join(site.root, "gq.lock.json");
+  const lock = JSON.parse(await readFile(lockPath, "utf8"));
+  // Older blueprints recorded this link. A migrated checkout has removed it.
+  lock.files[".claude/skills"] = hash("symlink -> ../.agents/skills");
+  await writeFile(lockPath, `${JSON.stringify(lock, null, 2)}\n`);
 
   const result = await site.run(["sync"]);
 
   assert.equal(result.code, 0, result.stderr);
-  assert.equal(result.stdout, "gq.ops.json: up to date (schema v1).\n.claude/skills: created.\n");
-  assert.equal(await readlink(join(site.root, SKILLS)), "../.agents/skills");
+  await assert.rejects(lstat(join(site.root, ".claude/skills")), { code: "ENOENT" });
+  await assert.rejects(lstat(join(site.root, ".agents/skills")), { code: "ENOENT" });
+  const updatedLock = JSON.parse(await readFile(lockPath, "utf8"));
+  assert.equal(updatedLock.files[".claude/skills"], undefined);
   const before = await snapshot(site.root);
   const again = await site.run(["sync"]);
-  assert.equal(again.stdout, "gq.ops.json: up to date (schema v1).\nManaged files: up to date.\n");
+  assert.equal(again.code, 0, again.stderr);
   assert.deepEqual(await snapshot(site.root), before);
+});
+
+test("gq sync preserves explicitly added local skills as site-owned files", async () => {
+  const site = await createFixtureSite({
+    ops: { schemaVersion: 1, project: "acme", variant: "content" },
+    files: { ".claude/skills/tdd/SKILL.md": "# TDD\n" },
+  });
+
+  const result = await site.run(["sync"]);
+
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(await readSite(site.root, ".claude/skills/tdd/SKILL.md"), "# TDD\n");
 });
 
 test("gq sync makes a hook that lost its executable bit executable again", async () => {
