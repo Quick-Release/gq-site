@@ -3,7 +3,7 @@
 All notable changes to `@getquick/site` are recorded here. Versions follow
 [Semantic Versioning](https://semver.org/); each release is tagged `v<version>`.
 
-## Unreleased
+## 0.48.0 — 2026-12-12
 
 - **Latest WordPress only.** New Sites start on WordPress 7.2 (both CMS
   skeletons pin `roots/wordpress` 7.2, up from 7.1.4), and the real-WordPress
