@@ -406,12 +406,13 @@ these fixtures from the patched output. The patch originates in
 
 ## Alchemy plan output
 
-`alchemy-plan/clean.beta86.txt` and `alchemy-plan/blocking.beta86.txt` are
-`alchemy deploy --dry-run --detailed` output as Alchemy 2.0.0-beta.86's plain
-renderer prints it (`formatPlanLines` from `alchemy/Cli/LoggingCli`, each line
-through `prettyLine` from `alchemy/Util/ConsoleSink`, `FORCE_COLOR=1`), for
-synthetic plans: the clean one has only updates and no-ops, the blocking one a
+`alchemy-plan/clean.txt` and `alchemy-plan/blocking.txt` are
+`alchemy deploy --dry-run --detailed` output as Alchemy's plain renderer prints
+it (`formatPlanLines` from `alchemy/Cli/LoggingCli`, each line through
+`prettyLine` from `alchemy/Util/ConsoleSink`, `FORCE_COLOR=1`), for synthetic
+plans: the clean one has only updates and no-ops, the blocking one a
 replacement, a deletion, an unbound binding, removed env entries and an added
-compatibility flag. They pin the text format `src/frontend/deploy-guards.mjs`
-parses; regenerate them from the Alchemy version the Blueprint pins, never
-from the parser.
+compatibility flag. They were generated with 2.0.0-beta.86 and regenerated
+with 2.0.0-beta.88 (Effect 4.2.1), which printed the same bytes. They pin the
+text format `src/frontend/deploy-guards.mjs` parses; regenerate them from the
+Alchemy version the Blueprint pins, never from the parser.

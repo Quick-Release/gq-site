@@ -21,6 +21,9 @@ cd "$parent"
 node "$repo/bin/gq.mjs" new acme --project acme --variant content --framework astro >/dev/null
 use_this_checkout "$repo" "$parent/acme"
 cd acme
-CI=1 pnpm install --filter @acme/frontend... --filter @acme/ci... --filter . >/dev/null
+# infra too, as a Site installs it: from beta.88 @alchemy.run/frontend-frameworks'
+# Astro build imports `alchemy` without declaring it, and finds the one infra
+# installs only through pnpm's hoisting.
+CI=1 pnpm install --filter @acme/frontend... --filter @acme/infrastructure... --filter @acme/ci... --filter . >/dev/null
 node "$repo/scripts/smoke/presentation.mjs" "$parent/acme" "$document"
 node "$repo/scripts/smoke/presentation-hero.mjs" "$parent/acme"

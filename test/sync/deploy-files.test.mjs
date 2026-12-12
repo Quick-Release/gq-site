@@ -364,7 +364,7 @@ async function installCloudflareProvider(root) {
     join(directory, "package.json"),
     JSON.stringify({
       name: "@alchemy.run/cloudflare",
-      version: "2.0.0-beta.86",
+      version: "2.0.0-beta.88",
       type: "module",
       exports: "./index.js",
     }),
