@@ -34,7 +34,7 @@ const STUBS = {
     "export const Stack = { *[Symbol.iterator]() { return { stage: process.env.TEST_STAGE }; } };",
   "node_modules/@alchemy.run/cloudflare/package.json": JSON.stringify({
     name: "@alchemy.run/cloudflare",
-    version: "2.0.0-beta.86",
+    version: "2.0.0-beta.88",
     type: "module",
     exports: { ".": "./index.js" },
   }),

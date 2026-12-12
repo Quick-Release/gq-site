@@ -1,15 +1,16 @@
 // The managed Frontend deploy's guards around `alchemy deploy`, shared by the
 // content and commerce `infra/scripts/deploy-frontend.mjs`. They exist for
-// Alchemy hop 2 (docs/research/alchemy-cloudflare-package-migration.md):
+// Alchemy hop 2 (docs/research/alchemy-cloudflare-package-migration.md) and
+// hold for every later Alchemy:
 //
 // - From 2.0.0-beta.85 a full deploy unbinds every secret it doesn't declare,
 //   and frontend.run.ts declares a secret only when its variable is set. A
 //   deploy that would drop a secret the Worker has bound is refused unless
 //   `--drop-secret <NAME>` names it.
-// - From beta.85 Alchemy upgrades the account's Cloudflare state store to v8
-//   whenever `--yes` is passed, a `--dry-run` included, and older Alchemy
-//   can't plan or deploy against a v8 store. The upgrade happens only with
-//   `--upgrade-state-store`.
+// - Alchemy upgrades the account's Cloudflare state store to the protocol it
+//   speaks (v8 from beta.85, v9 from beta.88) whenever `--yes` is passed, a
+//   `--dry-run` included, and an older Alchemy can't plan or deploy against
+//   the upgraded store. The upgrade happens only with `--upgrade-state-store`.
 // - A plan (`--dry-run`) is read by a machine check: a replaced, deleted or
 //   orphaned resource, an unbound binding or a removed env entry fails it,
 //   and a compatibility-flag change is reported.
@@ -110,6 +111,15 @@ export async function stateStoreVersion({ accountId, token, fetch = globalThis.f
   return Number.isInteger(version) ? version : 7;
 }
 
+// The first beta that speaks each state-store protocol, newest first: the
+// package's `STATE_STORE_VERSION` (src/StateStore/Api.ts). beta.85 to beta.87
+// speak v8; beta.88 speaks v9, whose records may carry secrets encrypted on
+// the client (StateEncryption). Before beta.85, v7.
+const STORE_PROTOCOLS = [
+  { from: 88, protocol: 9 },
+  { from: 85, protocol: 8 },
+];
+
 /** The state-store protocol an `@alchemy.run/cloudflare` version speaks. */
 export function storeProtocolOf(cloudflareVersion) {
   const beta = /^2\.0\.0-beta\.(\d+)$/u.exec(cloudflareVersion ?? "");
@@ -118,7 +128,8 @@ export function storeProtocolOf(cloudflareVersion) {
       `@alchemy.run/cloudflare ${cloudflareVersion} isn't a 2.0.0 beta this deploy knows the state-store protocol of.`,
     );
   }
-  return Number(beta[1]) >= 85 ? 8 : 7;
+  const number = Number(beta[1]);
+  return STORE_PROTOCOLS.find(({ from }) => number >= from)?.protocol ?? 7;
 }
 
 /**
@@ -134,7 +145,8 @@ const LOG_PREFIX = /^\[\d{2}:\d{2}:\d{2}\.\d{3}\] [A-Z]+(?: \(#\d+\))?: /u;
 const RESOURCE_LINE = /^\[([^\]]+)\] ([a-z]+)\b/u;
 
 /**
- * Reads `alchemy deploy --dry-run` text output (beta.86's plain renderer;
+ * Reads `alchemy deploy --dry-run` text output (the plain renderer, the same
+ * from beta.86 to beta.88;
  * Alchemy has no structured plan output: `--log-format json` prints no plan)
  * into what the hop-2 review refuses.
  */
@@ -303,9 +315,9 @@ export async function guardedFrontendDeploy({
     return 1;
   }
 
-  // The account's store and this Alchemy. beta.85+ upgrades a v7 store on
+  // The account's store and this Alchemy. Alchemy upgrades an older store on
   // any `--yes` run, and the upgrade can't be undone: every Alchemy project
-  // in the account still on beta.84 or older stops deploying.
+  // in the account that speaks only the older protocol stops deploying.
   if (store !== undefined && store > protocol) {
     error(
       `The account's Alchemy state store runs v${store}, newer than the v${protocol} this ` +
@@ -319,8 +331,8 @@ export async function guardedFrontendDeploy({
     error(
       `The account's Alchemy state store runs v${store}; @alchemy.run/cloudflare ${cloudflareVersion} ` +
         `upgrades it to v${protocol} on this ${dryRun ? "plan" : "deploy"}. The upgrade is account-wide ` +
-        "and can't be undone: afterwards no Alchemy project in the account on beta.84 or older can " +
-        "plan or deploy. It happens once, in the hop-2 cutover window, on the first Site " +
+        `and can't be undone: afterwards no Alchemy project in the account that speaks only v${store} ` +
+        "can plan or deploy. It happens once per protocol, in a cutover window, on the first Site " +
         "(CHANGELOG 0.44.0). If this is that run, pass --upgrade-state-store.",
     );
     return 1;

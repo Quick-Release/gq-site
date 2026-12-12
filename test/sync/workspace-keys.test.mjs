@@ -12,13 +12,13 @@ import { hash, newSite, readSite, snapshot } from "../support/generated-site.mjs
 
 const WORKSPACE = "pnpm-workspace.yaml";
 const PINS = {
-  'catalog["@alchemy.run/cloudflare"]': "2.0.0-beta.86",
-  'catalog["@alchemy.run/frontend-frameworks"]': "2.0.0-beta.86",
-  "catalog.@effect/platform-node": "4.1.4",
-  "catalog.alchemy": "2.0.0-beta.86",
-  "catalog.effect": "4.1.4",
-  "overrides.@effect/platform-node-shared": "4.1.4",
-  "peerDependencyRules.allowedVersions.effect": "4.1.4",
+  'catalog["@alchemy.run/cloudflare"]': "2.0.0-beta.88",
+  'catalog["@alchemy.run/frontend-frameworks"]': "2.0.0-beta.88",
+  "catalog.@effect/platform-node": "4.2.1",
+  "catalog.alchemy": "2.0.0-beta.88",
+  "catalog.effect": "4.2.1",
+  "overrides.@effect/platform-node-shared": "4.2.1",
+  "peerDependencyRules.allowedVersions.effect": "4.2.1",
 };
 
 // The content Astro Site's pnpm-workspace.yaml as gq 0.40.0 created it
@@ -53,9 +53,9 @@ test("gq new writes pnpm-workspace.yaml with the pins, each hashed in the lock",
   for (const framework of ["astro", "tanstack"]) {
     const site = await newSite("acme", framework);
     const workspace = await readSite(site.root, WORKSPACE);
-    assert.match(workspace, /^ {2}"@alchemy\.run\/cloudflare": 2\.0\.0-beta\.86$/mu);
-    assert.match(workspace, /^ {2}"@alchemy\.run\/frontend-frameworks": 2\.0\.0-beta\.86$/mu);
-    assert.match(workspace, /^ {2}alchemy: 2\.0\.0-beta\.86$/mu);
+    assert.match(workspace, /^ {2}"@alchemy\.run\/cloudflare": 2\.0\.0-beta\.88$/mu);
+    assert.match(workspace, /^ {2}"@alchemy\.run\/frontend-frameworks": 2\.0\.0-beta\.88$/mu);
+    assert.match(workspace, /^ {2}alchemy: 2\.0\.0-beta\.88$/mu);
     const lock = await readLock(site.root);
     assert.deepEqual(
       lock.keys[WORKSPACE],
@@ -90,21 +90,49 @@ test("gq sync moves a 0.40.0 Site's pins, keeping every other byte of the file",
     await readSite(site.root, WORKSPACE),
     RELEASED_0_40_0.replace(
       '"@effect/platform-node-shared": 4.0.0-rc.115',
-      '"@effect/platform-node-shared": 4.1.4',
+      '"@effect/platform-node-shared": 4.2.1',
     )
       .replace(
         '  "@alchemy.run/frontend-frameworks": 2.0.0-beta.79\n',
-        '  "@alchemy.run/cloudflare": 2.0.0-beta.86\n' +
-          '  "@alchemy.run/frontend-frameworks": 2.0.0-beta.86\n',
+        '  "@alchemy.run/cloudflare": 2.0.0-beta.88\n' +
+          '  "@alchemy.run/frontend-frameworks": 2.0.0-beta.88\n',
       )
-      .replace('"@effect/platform-node": 4.0.0-rc.115', '"@effect/platform-node": 4.1.4')
-      .replace("alchemy: 2.0.0-beta.79", "alchemy: 2.0.0-beta.86")
-      .replace("  effect: 4.0.0-rc.115", "  effect: 4.1.4")
-      .replace("    effect: 4.0.0-rc.115", "    effect: 4.1.4"),
+      .replace('"@effect/platform-node": 4.0.0-rc.115', '"@effect/platform-node": 4.2.1')
+      .replace("alchemy: 2.0.0-beta.79", "alchemy: 2.0.0-beta.88")
+      .replace("  effect: 4.0.0-rc.115", "  effect: 4.2.1")
+      .replace("    effect: 4.0.0-rc.115", "    effect: 4.2.1"),
   );
   // The Site's own catalog entries (vite, vitest, vite-plus) are left alone.
   assert.match(await readSite(site.root, WORKSPACE), /^ {2}vite-plus: 0\.3\.0$/mu);
   assert.deepEqual(Object.keys((await readLock(site.root)).keys[WORKSPACE]), Object.keys(PINS));
+  assert.equal((await site.run(["sync", "--check"])).code, 0);
+});
+
+test("gq sync moves the pins 0.44.0 to 0.47.0 wrote (beta.86, Effect 4.1.4)", async () => {
+  // The fleet after hop 2: the keys hold the values gq wrote and hashed then.
+  const hop2 = {
+    'catalog["@alchemy.run/cloudflare"]': "2.0.0-beta.86",
+    'catalog["@alchemy.run/frontend-frameworks"]': "2.0.0-beta.86",
+    "catalog.@effect/platform-node": "4.1.4",
+    "catalog.alchemy": "2.0.0-beta.86",
+    "catalog.effect": "4.1.4",
+    "overrides.@effect/platform-node-shared": "4.1.4",
+    "peerDependencyRules.allowedVersions.effect": "4.1.4",
+  };
+  const current = await readSite((await newSite()).root, WORKSPACE);
+  const text = current
+    .replaceAll("2.0.0-beta.88", "2.0.0-beta.86")
+    .replaceAll(/(: )4\.2\.1$/gmu, "$14.1.4");
+  assert.notEqual(text, current);
+  const site = await siteBefore(text, {
+    keys: Object.fromEntries(
+      Object.entries(hop2).map(([key, value]) => [key, hash(JSON.stringify(value))]),
+    ),
+  });
+
+  const sync = await site.run(["sync"]);
+  assert.equal(sync.code, 0, sync.stderr);
+  assert.equal(await readSite(site.root, WORKSPACE), current);
   assert.equal((await site.run(["sync", "--check"])).code, 0);
 });
 
@@ -116,14 +144,14 @@ test("a pin the Site chose itself stops gq sync with a diff, and nothing is writ
   // After gq wrote it: changed since.
   const site = await newSite();
   const edited = (await readSite(site.root, WORKSPACE)).replace(
-    "  effect: 4.1.4",
-    "  effect: 4.1.5",
+    "  effect: 4.2.1",
+    "  effect: 4.2.2",
   );
   await writeFile(join(site.root, WORKSPACE), edited);
 
   for (const [fixture, key, line] of [
     [chosen, "catalog.alchemy", "alchemy: 2.0.0-beta.80"],
-    [site, "catalog.effect", "effect: 4.1.5"],
+    [site, "catalog.effect", "effect: 4.2.2"],
   ]) {
     const before = await snapshot(fixture.root);
     for (const argv of [["sync"], ["sync", "--check"]]) {
@@ -171,18 +199,18 @@ test("gq sync adds the mappings a workspace file lacks, and removes a key it ret
       "# The Site's own pins.",
       "catalog:",
       "  # Shared by the Frontend.",
-      '  "@alchemy.run/cloudflare": 2.0.0-beta.86',
-      '  "@alchemy.run/frontend-frameworks": 2.0.0-beta.86',
-      '  "@effect/platform-node": 4.1.4',
-      "  alchemy: 2.0.0-beta.86",
+      '  "@alchemy.run/cloudflare": 2.0.0-beta.88',
+      '  "@alchemy.run/frontend-frameworks": 2.0.0-beta.88',
+      '  "@effect/platform-node": 4.2.1',
+      "  alchemy: 2.0.0-beta.88",
       "  astro: ^7.4.11",
-      "  effect: 4.1.4",
+      "  effect: 4.2.1",
       "  zod: 4.6.5",
       "overrides:",
-      '  "@effect/platform-node-shared": 4.1.4',
+      '  "@effect/platform-node-shared": 4.2.1',
       "peerDependencyRules:",
       "  allowedVersions:",
-      "    effect: 4.1.4",
+      "    effect: 4.2.1",
       "",
     ].join("\n"),
   );

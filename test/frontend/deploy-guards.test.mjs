@@ -52,14 +52,18 @@ test("a bound secret whose variable is unset is dropped unless --drop-secret nam
 });
 
 test("the store protocol follows the installed @alchemy.run/cloudflare", () => {
+  // Each package's STATE_STORE_VERSION (src/StateStore/Api.ts).
   assert.equal(storeProtocolOf("2.0.0-beta.84"), 7);
   assert.equal(storeProtocolOf("2.0.0-beta.85"), 8);
   assert.equal(storeProtocolOf("2.0.0-beta.86"), 8);
+  assert.equal(storeProtocolOf("2.0.0-beta.87"), 8);
+  assert.equal(storeProtocolOf("2.0.0-beta.88"), 9);
+  assert.equal(storeProtocolOf("2.0.0-beta.89"), 9);
   assert.throws(() => storeProtocolOf("2.0.0"), /protocol/u);
 });
 
 test("the plan check refuses replacements, deletions, unbinds and removed env entries", async () => {
-  const plan = checkPlan(await fixture("blocking.beta86.txt"));
+  const plan = checkPlan(await fixture("blocking.txt"));
   assert.equal(plan.blocking, true);
   assert.equal(plan.detailed, true);
   assert.match(plan.summary, /1 to replace, 1 to delete/u);
@@ -77,7 +81,7 @@ test("the plan check refuses replacements, deletions, unbinds and removed env en
 });
 
 test("a plan of updates and no-ops passes the check", async () => {
-  const plan = checkPlan(await fixture("clean.beta86.txt"));
+  const plan = checkPlan(await fixture("clean.txt"));
   assert.equal(plan.blocking, false);
   assert.equal(plan.summary, "Plan: 2 to update, 1 binding changes");
   assert.deepEqual(plan.removedEnv, []);
@@ -139,6 +143,7 @@ function cloudflare({ store = [], worker, afterDeploy }) {
 }
 
 const V8 = [{ name: "ALCHEMY_STATE_STORE_VERSION", type: "plain_text", text: "8" }];
+const V9 = [{ name: "ALCHEMY_STATE_STORE_VERSION", type: "plain_text", text: "9" }];
 const WORKER = {
   bindings: [
     { name: "CONSENT_DB", type: "d1" },
@@ -148,7 +153,15 @@ const WORKER = {
   compatibility_flags: ["new_module_registry"],
 };
 
-async function deploy({ argv, env = {}, api, output = "", status = 0 }) {
+// The pinned @alchemy.run/cloudflare, beta.88, speaks store v9.
+async function deploy({
+  argv,
+  env = {},
+  api,
+  output = "",
+  status = 0,
+  cloudflareVersion = "2.0.0-beta.88",
+}) {
   const messages = { log: [], error: [] };
   const runs = [];
   const code = await guardedFrontendDeploy({
@@ -156,7 +169,7 @@ async function deploy({ argv, env = {}, api, output = "", status = 0 }) {
     env: { CLOUDFLARE_API_TOKEN: "token", ...env },
     accountId: ACCOUNT,
     scriptName: "example-fe",
-    cloudflareVersion: "2.0.0-beta.86",
+    cloudflareVersion,
     fetch: api.fetch,
     log: (line) => messages.log.push(line),
     error: (line) => messages.error.push(line),
@@ -173,6 +186,10 @@ test("the store version is read from its Worker's version binding", async () => 
   assert.equal(
     await stateStoreVersion({ accountId: ACCOUNT, token: "token", ...cloudflare({ store: V8 }) }),
     8,
+  );
+  assert.equal(
+    await stateStoreVersion({ accountId: ACCOUNT, token: "token", ...cloudflare({ store: V9 }) }),
+    9,
   );
   assert.equal(
     await stateStoreVersion({ accountId: ACCOUNT, token: "token", ...cloudflare({}) }),
@@ -199,7 +216,7 @@ test("a v7 store is never upgraded without --upgrade-state-store, a plan include
     argv: ["--dry-run", "--detailed", "--upgrade-state-store"],
     env: { CONSENT_READ_TOKEN: "x" },
     api: cloudflare({ worker: WORKER }),
-    output: await fixture("clean.beta86.txt"),
+    output: await fixture("clean.txt"),
   });
   assert.equal(upgrade.code, 0, upgrade.error.join("\n"));
   // The upgrade needs --yes; the flag itself never reaches Alchemy.
@@ -216,24 +233,67 @@ test("a v7 store is never upgraded without --upgrade-state-store, a plan include
   ]);
 });
 
-test("a store newer than the installed Alchemy is refused", async () => {
+test("a v8 store is never upgraded to v9 without --upgrade-state-store", async () => {
   const result = await deploy({
+    argv: ["--dry-run", "--detailed"],
+    env: { CONSENT_READ_TOKEN: "x" },
+    api: cloudflare({ store: V8, worker: WORKER }),
+  });
+  assert.equal(result.code, 1);
+  assert.deepEqual(result.runs, []);
+  assert.match(
+    result.error.join("\n"),
+    /runs v8; @alchemy\.run\/cloudflare 2\.0\.0-beta\.88 upgrades it to v9.*speaks only v8/su,
+  );
+});
+
+test("a store newer than the installed Alchemy is refused", async () => {
+  // beta.86 against the v9 store gq-telemetry's beta.88 left (#216).
+  const older = await deploy({
     argv: [],
+    cloudflareVersion: "2.0.0-beta.86",
     api: cloudflare({
       store: [{ name: "ALCHEMY_STATE_STORE_VERSION", text: "9" }],
       worker: WORKER,
     }),
   });
-  assert.equal(result.code, 1);
-  assert.match(result.error[0], /runs v9, newer than the v8/u);
+  assert.equal(older.code, 1);
+  assert.deepEqual(older.runs, []);
+  assert.match(
+    older.error[0],
+    /runs v9, newer than the v8 this @alchemy\.run\/cloudflare 2\.0\.0-beta\.86/u,
+  );
+  const newer = await deploy({
+    argv: [],
+    api: cloudflare({
+      store: [{ name: "ALCHEMY_STATE_STORE_VERSION", text: "10" }],
+      worker: WORKER,
+    }),
+  });
+  assert.equal(newer.code, 1);
+  assert.match(newer.error[0], /runs v10, newer than the v9/u);
 });
 
-test("on a v8 store a plan runs without --yes and passes the plan check", async () => {
+test("on a v8 store beta.86 still plans without --yes", async () => {
   const result = await deploy({
     argv: ["--dry-run", "--detailed"],
     env: { CONSENT_READ_TOKEN: "x" },
+    cloudflareVersion: "2.0.0-beta.86",
     api: cloudflare({ store: V8, worker: WORKER }),
-    output: await fixture("clean.beta86.txt"),
+    output: await fixture("clean.txt"),
+  });
+  assert.equal(result.code, 0, result.error.join("\n"));
+  assert.equal(result.runs[0].includes("--yes"), false);
+});
+
+// #216: beta.88 against the v9 store was refused as "newer than the v8 this
+// beta.88 speaks".
+test("on a v9 store beta.88 plans without --yes and passes the plan check", async () => {
+  const result = await deploy({
+    argv: ["--dry-run", "--detailed"],
+    env: { CONSENT_READ_TOKEN: "x" },
+    api: cloudflare({ store: V9, worker: WORKER }),
+    output: await fixture("clean.txt"),
   });
   assert.equal(result.code, 0, result.error.join("\n"));
   assert.deepEqual(result.runs[0], [
@@ -254,8 +314,8 @@ test("a plan that replaces or unbinds fails, and reports the flag change", async
   const result = await deploy({
     argv: ["--dry-run", "--detailed"],
     env: { CONSENT_READ_TOKEN: "x" },
-    api: cloudflare({ store: V8, worker: WORKER }),
-    output: await fixture("blocking.beta86.txt"),
+    api: cloudflare({ store: V9, worker: WORKER }),
+    output: await fixture("blocking.txt"),
   });
   assert.equal(result.code, 1);
   assert.match(result.error.join("\n"), /replaced: DemoPublications/u);
@@ -267,7 +327,7 @@ test("a plan that replaces or unbinds fails, and reports the flag change", async
 });
 
 test("a deploy that would unbind a secret is refused unless --drop-secret names it", async () => {
-  const refused = await deploy({ argv: [], api: cloudflare({ store: V8, worker: WORKER }) });
+  const refused = await deploy({ argv: [], api: cloudflare({ store: V9, worker: WORKER }) });
   assert.equal(refused.code, 1);
   assert.deepEqual(refused.runs, []);
   assert.match(refused.error[0], /CONSENT_READ_TOKEN bound.*--drop-secret CONSENT_READ_TOKEN/su);
@@ -276,7 +336,7 @@ test("a deploy that would unbind a secret is refused unless --drop-secret names 
   const allowed = await deploy({
     argv: ["--drop-secret", "CONSENT_READ_TOKEN"],
     api: cloudflare({
-      store: V8,
+      store: V9,
       worker: WORKER,
       afterDeploy: { ...WORKER, bindings: [WORKER.bindings[0]] },
     }),
@@ -291,7 +351,7 @@ test("after a deploy, a removed binding fails and a flag change is reported", as
     argv: [],
     env: { CONSENT_READ_TOKEN: "x" },
     api: cloudflare({
-      store: V8,
+      store: V9,
       worker: { ...WORKER, compatibility_flags: [] },
       afterDeploy: { ...WORKER, bindings: [WORKER.bindings[1]] },
     }),
@@ -303,13 +363,13 @@ test("after a deploy, a removed binding fails and a flag change is reported", as
 });
 
 test("a first deploy (no Worker yet) runs, and an unchanged one passes", async () => {
-  const first = await deploy({ argv: [], api: cloudflare({ store: V8, afterDeploy: WORKER }) });
+  const first = await deploy({ argv: [], api: cloudflare({ store: V9, afterDeploy: WORKER }) });
   assert.equal(first.code, 0, first.error.join("\n"));
   assert.equal(first.runs.length, 1);
   const again = await deploy({
     argv: [],
     env: { CONSENT_READ_TOKEN: "x" },
-    api: cloudflare({ store: V8, worker: WORKER }),
+    api: cloudflare({ store: V9, worker: WORKER }),
   });
   assert.equal(again.code, 0, again.error.join("\n"));
   assert.equal(again.log.at(-1), "✓ example-fe deployed with every binding it had before.");
@@ -334,7 +394,7 @@ test("an Alchemy failure is passed through without a plan check", async () => {
   const result = await deploy({
     argv: ["--dry-run", "--detailed"],
     env: { CONSENT_READ_TOKEN: "x" },
-    api: cloudflare({ store: V8, worker: WORKER }),
+    api: cloudflare({ store: V9, worker: WORKER }),
     status: 3,
   });
   assert.equal(result.code, 3);

@@ -3,6 +3,54 @@
 All notable changes to `@getquick/site` are recorded here. Versions follow
 [Semantic Versioning](https://semver.org/); each release is tagged `v<version>`.
 
+## Unreleased
+
+- **Alchemy beta.88 and Effect 4.2.1: every Site's Frontend can deploy
+  again** ([#216](https://github.com/Quick-Release/gq-site/issues/216), hop 3
+  of [#185](https://github.com/Quick-Release/gq-site/issues/185)). On
+  2026-12-12 a non-Blueprint project's beta.88 deploy upgraded the Cloudflare
+  account's shared Alchemy state store from v8 to v9. Since then the
+  Blueprint's beta.86, which speaks v8, can't plan or deploy, and the deploy
+  wrapper refuses before Alchemy runs. The managed `pnpm-workspace.yaml` keys
+  and both skeletons now pin `alchemy`, `@alchemy.run/cloudflare` and
+  `@alchemy.run/frontend-frameworks` at exactly 2.0.0-beta.88, the first
+  release that speaks v9, and `effect`, `@effect/platform-node`,
+  `@effect/platform-node-shared` and the `effect` peer rule at 4.2.1
+  (beta.88 peers on `~4.2.0`). Every pin is older than pnpm's 24-hour
+  `minimumReleaseAge`. beta.86 is an earlier Blueprint value, so `gq sync`
+  takes it over without asking.
+- **The deploy guard knows store v9.** `storeProtocolOf` mapped every beta
+  from 85 up to v8, so it refused beta.88 against the v9 store as "newer than
+  the v8 this … beta.88 speaks". It now maps beta.85 to beta.87 to v8 and
+  beta.88 and later to v9, as each release's `STATE_STORE_VERSION` says. The
+  store gate is otherwise unchanged: a store older than the installed Alchemy
+  is upgraded only with `--upgrade-state-store`, and a newer one is refused.
+  The plan check reads beta.88's plan text unchanged: its renderer prints the
+  fixtures byte for byte as beta.86 did.
+- **⚠ Compatibility date, fleet-wide.** beta.88's default Worker
+  compatibility date is 2026-11-17 (beta.86's was 2026-08-31). The content
+  Frontend (Astro and TanStack) and the consent purge Worker set no date, so
+  their next deploy moves them to 2026-11-17; the plan doesn't show it, and
+  the deploy reports "compatibility date changed: 2026-08-31 → 2026-11-17".
+  The commerce Frontend keeps the date it sets. Megaverso deployed this way
+  with a plan of 4 updates and every binding kept.
+- **Per Site,** in #185's order: Cooldown Gaming, Southside, Nomia, CESAM,
+  Bruaa, then Banquinha PT. Bump `@getquick/site`, run `gq sync` and
+  `pnpm install` (`pnpm-workspace.yaml` must gain no `minimumReleaseAgeExclude`
+  entries), and commit with the lockfile. Then read `pnpm plan:frontend` in
+  full: no replacement, deletion, orphan, unbind or removed env entry. Then
+  deploy, and run the Site's post-checks. The store is already v9, so no Site
+  passes `--upgrade-state-store`. Megaverso moved first, on its own: after
+  this upgrade it drops its local `@getquick/site` pnpm patch and
+  `patchedDependencies` entry. Its catalog already holds these pins, so
+  `gq sync` keeps them.
+- **Smokes.** CI's `sync-upgrade` job also syncs from 0.47.0, the fleet on
+  beta.86. `content-pair.sh`, `consent.sh` and `presentation.sh` install
+  `infra` too, as a Site does: beta.88's `@alchemy.run/frontend-frameworks`
+  Astro build imports `alchemy` without declaring it, and resolves the one
+  `infra` installs only through pnpm's hoisting. A Site's full
+  `pnpm install` has it, so its deploy builds.
+
 ## 0.47.0 — 2026-12-12
 
 - **`gq telemetry <stage>` uses that stage's gq-telemetry deployment.** The
