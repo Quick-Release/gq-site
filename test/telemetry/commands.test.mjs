@@ -21,9 +21,36 @@ import {
   recordingFetch,
 } from "../support/fixture-site.mjs";
 
-const REGISTRY_URL = "https://telemetry-registry.example.test";
-const RECEIVER_URL = "https://telemetry.example.test";
-const ACCESS = Object.freeze({ id: "access-client.access", secret: "access-client-secret" });
+// gq-telemetry's two deployments, each its own host (registry and receiver)
+// with its own operator Access service token.
+const HOSTS = Object.freeze({
+  staging: "https://telemetry-staging.bnq.pt",
+  production: "https://telemetry.bnq.pt",
+});
+const TOKENS = Object.freeze({
+  staging: Object.freeze({ id: "staging-registry.access", secret: "staging-registry-secret" }),
+  production: Object.freeze({
+    id: "production-registry.access",
+    secret: "production-registry-secret",
+  }),
+});
+const TOKEN_NAMES = Object.freeze({
+  staging: Object.freeze({
+    id: "GQ_TELEMETRY_STAGING_REGISTRY_CLIENT_ID",
+    secret: "GQ_TELEMETRY_STAGING_REGISTRY_CLIENT_SECRET",
+  }),
+  production: Object.freeze({
+    id: "GQ_TELEMETRY_PRODUCTION_REGISTRY_CLIENT_ID",
+    secret: "GQ_TELEMETRY_PRODUCTION_REGISTRY_CLIENT_SECRET",
+  }),
+});
+// The names gq read before the stages were split. Nothing reads them now.
+const OLD_FLEET_SETTINGS = Object.freeze({
+  GQ_TELEMETRY_REGISTRY_URL: "https://stale-registry.example.test",
+  GQ_TELEMETRY_REGISTRY_CLIENT_ID: "stale-client.access",
+  GQ_TELEMETRY_REGISTRY_CLIENT_SECRET: "stale-client-secret",
+  GQ_TELEMETRY_RECEIVER_URL: "https://stale-receiver.example.test",
+});
 const PLATFORM = Object.freeze({ projectId: "01M5Z0QYDH1PPN7N3C4A7KZAXJ", env: "ops" });
 const SITE_PROJECT = "SITE123";
 const SIGILLO_BIN = "node_modules/.bin/sigillo";
@@ -56,7 +83,7 @@ function site({ ops = OPS } = {}) {
 // --- Fakes -----------------------------------------------------------------
 
 // Sigillo on secrets.example.test: the Site's project (environments dev,
-// stage, prod, ops) and GQ Platform `ops`, holding the registry's address and
+// stage, prod, ops) and GQ Platform `ops`, holding each stage's registry
 // Access service token unless `platform` says otherwise. Values arrive on
 // stdin; `stores` maps "<project>/<env>" to a Map of secrets.
 function fakeSigillo({ platform = true, failSet = false } = {}) {
@@ -68,10 +95,10 @@ function fakeSigillo({ platform = true, failSet = false } = {}) {
   };
   if (platform) {
     const ops = store(PLATFORM.projectId, PLATFORM.env);
-    ops.set("GQ_TELEMETRY_REGISTRY_URL", REGISTRY_URL);
-    ops.set("GQ_TELEMETRY_REGISTRY_CLIENT_ID", ACCESS.id);
-    ops.set("GQ_TELEMETRY_REGISTRY_CLIENT_SECRET", ACCESS.secret);
-    ops.set("GQ_TELEMETRY_RECEIVER_URL", RECEIVER_URL);
+    for (const stage of ["staging", "production"]) {
+      ops.set(TOKEN_NAMES[stage].id, TOKENS[stage].id);
+      ops.set(TOKEN_NAMES[stage].secret, TOKENS[stage].secret);
+    }
   }
   const exec = recordingExec(({ command, args, input }) => {
     assert.ok(command.endsWith(SIGILLO_BIN), `unexpected child: ${command}`);
@@ -97,16 +124,12 @@ function fakeSigillo({ platform = true, failSet = false } = {}) {
   return exec;
 }
 
-// gq-telemetry's Site registry (docs/site-registry.md): Access service-token
-// headers, staging and production only, a key never registered twice.
+// gq-telemetry's Site registry (docs/site-registry.md), on each stage's host:
+// that stage's Access service-token headers only, a key never registered
+// twice. A request for one stage on the other stage's host fails the test.
 // `sites` maps "<site>/<stage>" to its record and public key; `used` is every
 // public key ever registered. Anything outside the registry fails the test.
-function fakeRegistry({
-  ploiEnv,
-  tokens = [ACCESS],
-  failPut = false,
-  ploiPatchFails = false,
-} = {}) {
+function fakeRegistry({ ploiEnv, tokens = TOKENS, failPut = false, ploiPatchFails = false } = {}) {
   const sites = new Map();
   const used = new Set();
   const ploi = { env: ploiEnv, patchFails: ploiPatchFails };
@@ -121,11 +144,12 @@ function fakeRegistry({
   const fetch = recordingFetch(async ({ url, method, headers, body }) => {
     const { origin, pathname } = new URL(url);
     if (origin === "https://ploi.io") return ploiRespond({ pathname, method, body, ploi });
-    assert.equal(origin, REGISTRY_URL);
-    const admitted = tokens.some(
-      ({ id, secret }) =>
-        headers["CF-Access-Client-Id"] === id && headers["CF-Access-Client-Secret"] === secret,
-    );
+    const hostStage = Object.keys(HOSTS).find((stage) => HOSTS[stage] === origin);
+    assert.ok(hostStage, `unexpected origin ${origin}`);
+    const token = tokens[hostStage];
+    const admitted =
+      headers["CF-Access-Client-Id"] === token.id &&
+      headers["CF-Access-Client-Secret"] === token.secret;
     if (!admitted) {
       return json({ error: "access_denied" }, 403);
     }
@@ -135,6 +159,7 @@ function fakeRegistry({
     if (stage !== "staging" && stage !== "production") {
       return json({ error: "invalid_stage" }, 400);
     }
+    assert.equal(stage, hostStage, `a ${stage} request reached the ${hostStage} host`);
     const id = `${siteId}/${stage}`;
     const entry = sites.get(id);
 
@@ -488,7 +513,7 @@ test("telemetry ploi gives the Ploi site's CMS the stage's credential from Sigil
       `${PRIVATE_KEY}='${production.get(PRIVATE_KEY)}'\n` +
       `${KEY_ID}='${keyIdOfSeed(production.get(PRIVATE_KEY))}'\n` +
       `GQ_TELEMETRY_SITE_ID='fixture-site'\n` +
-      `GQ_TELEMETRY_URL='${RECEIVER_URL}'\n`,
+      `GQ_TELEMETRY_URL='${HOSTS.production}'\n`,
   );
   assertNeverShown(result, sigillo, production.get(PRIVATE_KEY));
 
@@ -538,41 +563,95 @@ test("telemetry ploi names what's missing first: a registration, or the register
 
 // --- The registry's access -------------------------------------------------
 
-test("telemetry reads the registry's Access service token from GQ Platform ops, sends it as Access headers, never shows it", async () => {
+test("telemetry reads the stage's registry token from GQ Platform ops, sends it to that stage's host only, never shows it", async () => {
   const fixture = await site();
   const sigillo = fakeSigillo();
   const registry = fakeRegistry();
 
-  const result = await fixture.run(["telemetry", "provision", "production"], {
+  for (const stage of ["staging", "production"]) {
+    const result = await fixture.run(["telemetry", "provision", stage], {
+      fetch: registry.fetch,
+      exec: sigillo,
+    });
+    assert.equal(result.code, 0, result.stderr);
+    assertNeverShown(result, sigillo, TOKENS[stage].secret);
+  }
+
+  assert.ok(registry.fetch.requests.length > 0);
+  for (const { url, headers } of registry.fetch.requests) {
+    const stage = url.startsWith(`${HOSTS.staging}/`) ? "staging" : "production";
+    assert.ok(url.startsWith(`${HOSTS[stage]}/v1/registry/sites/fixture-site/${stage}`), url);
+    assert.equal(headers["CF-Access-Client-Id"], TOKENS[stage].id);
+    assert.equal(headers["CF-Access-Client-Secret"], TOKENS[stage].secret);
+  }
+  // Only the two tokens' own names were read from GQ Platform ops, never
+  // another environment's (the read-only agent tokens are in `agent`).
+  for (const { args } of sigillo.calls) {
+    if (args.includes(PLATFORM.projectId)) assert.equal(args[args.indexOf("--env") + 1], "ops");
+  }
+});
+
+test("a stage's command never uses the other stage's token or host, even when that's all GQ Platform ops has", async () => {
+  const fixture = await site();
+  const sigillo = fakeSigillo();
+  const ops = sigillo.secrets(PLATFORM.env, PLATFORM.projectId);
+  ops.delete(TOKEN_NAMES.production.id);
+  ops.delete(TOKEN_NAMES.production.secret);
+  const registry = fakeRegistry();
+
+  const production = await fixture.run(["telemetry", "provision", "production"], {
+    fetch: registry.fetch,
+    exec: sigillo,
+  });
+  assert.equal(production.code, 1);
+  assert.match(
+    production.stderr,
+    /GQ_TELEMETRY_PRODUCTION_REGISTRY_CLIENT_ID and GQ_TELEMETRY_PRODUCTION_REGISTRY_CLIENT_SECRET are missing: gq reads production's registry token only from GQ Platform ops \(Sigillo project 01M5Z0QYDH1PPN7N3C4A7KZAXJ\), and .* has no /u,
+  );
+  assert.equal(registry.fetch.requests.length, 0, "staging's token goes nowhere");
+  assert.equal(sigillo.secrets("prod").size, 0);
+
+  const staging = await fixture.run(["telemetry", "provision", "staging"], {
+    fetch: registry.fetch,
+    exec: sigillo,
+  });
+  assert.equal(staging.code, 0, staging.stderr);
+  assert.ok(registry.fetch.requests.every(({ url }) => url.startsWith(`${HOSTS.staging}/`)));
+});
+
+test("telemetry never takes the registry token from a Site's copy or the shell, old names or new", async () => {
+  const fixture = await site();
+  const sigillo = fakeSigillo({ platform: false });
+  const registry = fakeRegistry();
+  const copy = {
+    ...OLD_FLEET_SETTINGS,
+    [TOKEN_NAMES.staging.id]: TOKENS.staging.id,
+    [TOKEN_NAMES.staging.secret]: TOKENS.staging.secret,
+  };
+  for (const [name, value] of Object.entries(copy)) sigillo.secrets("stage").set(name, value);
+
+  const result = await fixture.run(["telemetry", "provision", "staging"], {
+    env: copy,
     fetch: registry.fetch,
     exec: sigillo,
   });
 
-  assert.equal(result.code, 0, result.stderr);
-  for (const { url, headers } of registry.fetch.requests) {
-    assert.ok(url.startsWith(`${REGISTRY_URL}/v1/registry/sites/fixture-site/production`));
-    assert.equal(headers["CF-Access-Client-Id"], ACCESS.id);
-    assert.equal(headers["CF-Access-Client-Secret"], ACCESS.secret);
-  }
-  assertNeverShown(result, sigillo, ACCESS.secret);
+  assert.equal(result.code, 1);
+  assert.match(
+    result.stderr,
+    /GQ_TELEMETRY_STAGING_REGISTRY_CLIENT_ID and GQ_TELEMETRY_STAGING_REGISTRY_CLIENT_SECRET are missing: .*GQ Platform ops \(Sigillo project 01M5Z0QYDH1PPN7N3C4A7KZAXJ\), and .* has no /u,
+  );
+  assert.equal(registry.fetch.requests.length, 0);
+  assert.ok(!sigillo.secrets("stage").has(PRIVATE_KEY));
 });
 
-// gq-platform ADR 0013: GQ Platform `ops` wins over a Site's copy, which is
-// only a warned fallback while `ops` can't give the name.
-const SITE_COPY = Object.freeze({
-  GQ_TELEMETRY_REGISTRY_URL: "https://stale-registry.example.test",
-  GQ_TELEMETRY_REGISTRY_CLIENT_ID: "stale-client.access",
-  GQ_TELEMETRY_REGISTRY_CLIENT_SECRET: "stale-client-secret",
-  GQ_TELEMETRY_RECEIVER_URL: "https://stale-receiver.example.test",
-});
-
-test("GQ Platform ops wins over a Site's copy of the telemetry fleet settings, without a warning", async () => {
+test("GQ Platform ops' token and the stage's fixed host win over the old fleet settings in the command's environment", async () => {
   const fixture = await site();
   const sigillo = fakeSigillo();
   const registry = fakeRegistry({ ploiEnv: PLOI_ENV });
   const run = (argv) =>
     fixture.run(argv, {
-      env: { PLOI_API_TOKEN: "ploi-secret", ...SITE_COPY },
+      env: { PLOI_API_TOKEN: "ploi-secret", ...OLD_FLEET_SETTINGS },
       fetch: registry.fetch,
       exec: sigillo,
     });
@@ -584,54 +663,17 @@ test("GQ Platform ops wins over a Site's copy of the telemetry fleet settings, w
   assert.equal(ploi.code, 0, ploi.stderr);
   for (const { url, headers } of registry.fetch.requests) {
     if (url.startsWith("https://ploi.io")) continue;
-    assert.ok(url.startsWith(REGISTRY_URL), url);
-    assert.equal(headers["CF-Access-Client-Secret"], ACCESS.secret);
+    assert.ok(url.startsWith(`${HOSTS.production}/`), url);
+    assert.equal(headers["CF-Access-Client-Secret"], TOKENS.production.secret);
   }
-  assert.match(registry.ploi.env, new RegExp(`^GQ_TELEMETRY_URL='${RECEIVER_URL}'$`, "mu"));
-  assert.doesNotMatch(provision.stderr + ploi.stderr, /warning|instead of the fleet's/u);
-});
-
-test("a Site's copy of the telemetry fleet settings is used only while GQ Platform ops lacks them, with a warning naming them", async () => {
-  const fixture = await site();
-  const sigillo = fakeSigillo({ platform: false });
-  const registry = fakeRegistry({ ploiEnv: PLOI_ENV });
-
-  const missing = await fixture.run(["telemetry", "provision", "staging"], {
-    fetch: registry.fetch,
-    exec: sigillo,
-  });
-  assert.equal(missing.code, 1);
-  assert.match(
-    missing.stderr,
-    /GQ_TELEMETRY_REGISTRY_URL, GQ_TELEMETRY_REGISTRY_CLIENT_ID, GQ_TELEMETRY_REGISTRY_CLIENT_SECRET are missing: .*GQ Platform ops \(Sigillo project 01M5Z0QYDH1PPN7N3C4A7KZAXJ\) has no /u,
-  );
-  assert.equal(registry.fetch.requests.length, 0);
-  assert.equal(sigillo.secrets("stage").size, 0);
-
-  const fallback = await fixture.run(["telemetry", "provision", "staging"], {
-    env: {
-      GQ_TELEMETRY_REGISTRY_URL: REGISTRY_URL,
-      GQ_TELEMETRY_REGISTRY_CLIENT_ID: ACCESS.id,
-      GQ_TELEMETRY_REGISTRY_CLIENT_SECRET: ACCESS.secret,
-    },
-    fetch: registry.fetch,
-    exec: sigillo,
-  });
-  assert.equal(fallback.code, 0, fallback.stderr);
-  assert.ok(registry.sites.get("fixture-site/staging").publicKey);
-  assert.match(
-    fallback.stderr,
-    /using this Site's own GQ_TELEMETRY_REGISTRY_URL, GQ_TELEMETRY_REGISTRY_CLIENT_ID and GQ_TELEMETRY_REGISTRY_CLIENT_SECRET instead of the fleet's in GQ Platform ops/u,
-  );
-  assert.ok(!fallback.stderr.includes(ACCESS.secret), "names only, never values");
+  assert.match(registry.ploi.env, new RegExp(`^GQ_TELEMETRY_URL='${HOSTS.production}'$`, "mu"));
+  assert.doesNotMatch(provision.stderr + ploi.stderr, /warning|instead of the fleet's|stale/u);
 });
 
 test("telemetry reports the registry's refusal by its code, never the service token", async () => {
   const fixture = await site();
   const sigillo = fakeSigillo();
-  sigillo
-    .secrets(PLATFORM.env, PLATFORM.projectId)
-    .set("GQ_TELEMETRY_REGISTRY_CLIENT_SECRET", "wrong-secret");
+  sigillo.secrets(PLATFORM.env, PLATFORM.projectId).set(TOKEN_NAMES.staging.secret, "wrong-secret");
   const registry = fakeRegistry();
 
   const denied = await fixture.run(["telemetry", "off", "staging"], {
@@ -640,7 +682,10 @@ test("telemetry reports the registry's refusal by its code, never the service to
   });
 
   assert.equal(denied.code, 1);
-  assert.match(denied.stderr, /The telemetry registry refused GET staging \(403: access_denied\)/u);
+  assert.match(
+    denied.stderr,
+    /The staging telemetry registry refused GET staging \(403: access_denied\)/u,
+  );
   assert.ok(!denied.stderr.includes("wrong-secret"));
 });
 
@@ -709,29 +754,6 @@ test("telemetry ploi mirrors the stage's off switch to the CMS, and clears it wh
   assert.match(registry.ploi.env, /^GQ_TELEMETRY_DISABLED=''$/mu);
 });
 
-test("telemetry ploi names a receiver URL GQ Platform ops lacks, and changes nothing", async () => {
-  const fixture = await site();
-  const sigillo = fakeSigillo();
-  const registry = fakeRegistry({ ploiEnv: PLOI_ENV });
-  const run = (argv) =>
-    fixture.run(argv, {
-      env: { PLOI_API_TOKEN: "ploi-secret" },
-      fetch: registry.fetch,
-      exec: sigillo,
-    });
-  assert.equal((await run(["telemetry", "provision", "production"])).code, 0);
-  sigillo.secrets(PLATFORM.env, PLATFORM.projectId).delete("GQ_TELEMETRY_RECEIVER_URL");
-
-  const result = await run(["telemetry", "ploi", "production"]);
-
-  assert.equal(result.code, 1);
-  assert.match(
-    result.stderr,
-    /GQ_TELEMETRY_RECEIVER_URL is missing: .*GQ Platform ops \(Sigillo project 01M5Z0QYDH1PPN7N3C4A7KZAXJ\) has no GQ_TELEMETRY_RECEIVER_URL/u,
-  );
-  assert.equal(registry.ploi.env, PLOI_ENV);
-});
-
 test("telemetry ploi delivers only the key the registry holds, by the key ID of the seed Sigillo keeps", async () => {
   const fixture = await site();
   const sigillo = fakeSigillo();
@@ -763,30 +785,6 @@ test("telemetry ploi delivers only the key the registry holds, by the key ID of 
   assert.equal(registry.ploi.env, PLOI_ENV);
   assert.ok(!registry.fetch.requests.some(({ method }) => method === "PATCH"));
 });
-
-test("telemetry ploi refuses a receiver URL that isn't a bare HTTPS origin", async () => {
-  const fixture = await site();
-  const sigillo = fakeSigillo();
-  const registry = fakeRegistry({ ploiEnv: PLOI_ENV });
-  const run = (argv) =>
-    fixture.run(argv, {
-      env: { PLOI_API_TOKEN: "ploi-secret" },
-      fetch: registry.fetch,
-      exec: sigillo,
-    });
-  assert.equal((await run(["telemetry", "provision", "production"])).code, 0);
-  sigillo
-    .secrets(PLATFORM.env, PLATFORM.projectId)
-    .set("GQ_TELEMETRY_RECEIVER_URL", `${RECEIVER_URL}/v1/snapshots`);
-
-  const result = await run(["telemetry", "ploi", "production"]);
-
-  assert.equal(result.code, 1);
-  assert.match(result.stderr, /GQ_TELEMETRY_RECEIVER_URL must be an HTTPS origin, with no path/u);
-  assert.equal(registry.ploi.env, PLOI_ENV);
-});
-
-// --- Pre-merge review (#204) -------------------------------------------------
 
 test("telemetry ploi delivers production only by default: a stage other than ploi.stage is refused, before the registry or Ploi", async () => {
   const fixture = await site();
@@ -841,7 +839,7 @@ test("telemetry ploi delivers staging's credential, from Sigillo stage, when plo
       `${PRIVATE_KEY}='${seed}'\n` +
       `${KEY_ID}='${keyIdOfSeed(seed)}'\n` +
       `GQ_TELEMETRY_SITE_ID='fixture-site'\n` +
-      `GQ_TELEMETRY_URL='${RECEIVER_URL}'\n`,
+      `GQ_TELEMETRY_URL='${HOSTS.staging}'\n`,
   );
   assertNeverShown(result, sigillo, seed);
   assert.ok(
@@ -904,42 +902,6 @@ test("telemetry ploi gives no key to a CMS whose WordPress stage isn't the stage
   assert.match(registry.ploi.env, /^WP_ENVIRONMENT_TYPE='production'$/mu);
 });
 
-test("the registry's address and token come from one source: never GQ Platform ops' token with a Site's address", async () => {
-  const fixture = await site();
-  const sigillo = fakeSigillo();
-  // GQ Platform ops gives the token but not the address.
-  sigillo.secrets(PLATFORM.env, PLATFORM.projectId).delete("GQ_TELEMETRY_REGISTRY_URL");
-  const siteToken = { id: "site-client.access", secret: "site-client-secret" };
-  const registry = fakeRegistry({ tokens: [ACCESS, siteToken] });
-
-  const partial = await fixture.run(["telemetry", "off", "staging"], {
-    env: { GQ_TELEMETRY_REGISTRY_URL: "https://site-registry.example.test" },
-    fetch: registry.fetch,
-    exec: sigillo,
-  });
-  assert.equal(partial.code, 1);
-  assert.match(
-    partial.stderr,
-    /GQ_TELEMETRY_REGISTRY_URL, GQ_TELEMETRY_REGISTRY_CLIENT_ID, GQ_TELEMETRY_REGISTRY_CLIENT_SECRET are missing/u,
-  );
-  assert.equal(registry.fetch.requests.length, 0, "the fleet token goes nowhere");
-
-  registry.sites.set("fixture-site/staging", { status: "active", publicKey: "c3RhZ2luZw==" });
-  const whole = await fixture.run(["telemetry", "off", "staging"], {
-    env: {
-      GQ_TELEMETRY_REGISTRY_URL: REGISTRY_URL,
-      GQ_TELEMETRY_REGISTRY_CLIENT_ID: siteToken.id,
-      GQ_TELEMETRY_REGISTRY_CLIENT_SECRET: siteToken.secret,
-    },
-    fetch: registry.fetch,
-    exec: sigillo,
-  });
-  assert.equal(whole.code, 0, whole.stderr);
-  for (const { headers } of registry.fetch.requests) {
-    assert.equal(headers["CF-Access-Client-Secret"], siteToken.secret, "the Site's copy, whole");
-  }
-});
-
 test("a registry redirect fails the command, and the Access token never follows it", async () => {
   const fixture = await site();
   const sigillo = fakeSigillo();
@@ -948,7 +910,7 @@ test("a registry redirect fails the command, and the Access token never follows 
   // fetch as Node runs it: it follows a redirect, sending the same custom
   // headers to the new origin, unless the request says `redirect: "error"`.
   async function fetch(url, init = {}) {
-    if (!String(url).startsWith(REGISTRY_URL)) return registry.fetch(url, init);
+    if (!String(url).startsWith(HOSTS.staging)) return registry.fetch(url, init);
     if (init.redirect === "error") throw new TypeError("fetch failed: unexpected redirect");
     elsewhere.push({ ...init.headers });
     return json({ error: "unknown_site" }, 404);
@@ -958,7 +920,7 @@ test("a registry redirect fails the command, and the Access token never follows 
 
   assert.equal(result.code, 1);
   assert.deepEqual(elsewhere, [], "nothing followed the redirect");
-  assert.ok(!result.stderr.includes(ACCESS.secret));
+  assert.ok(!result.stderr.includes(TOKENS.staging.secret));
 });
 
 test("the telemetry seed never reaches output when Sigillo or Ploi repeat it in a failure", async () => {
@@ -1078,10 +1040,9 @@ function assertCmsCleared(env) {
   assert.ok(!env.includes("old-seed") && !env.includes("old-id"));
 }
 
-test("telemetry ploi switches the CMS off after a revocation alone, reading neither a seed nor the receiver", async () => {
+test("telemetry ploi switches the CMS off after a revocation alone, without reading a seed", async () => {
   const fixture = await site();
   const sigillo = fakeSigillo();
-  sigillo.secrets(PLATFORM.env, PLATFORM.projectId).delete("GQ_TELEMETRY_RECEIVER_URL");
   const registry = fakeRegistry({ ploiEnv: DELIVERED });
   // Active, its key revoked.
   registry.sites.set("fixture-site/production", { status: "active", publicKey: null });
@@ -1201,31 +1162,6 @@ test("telemetry ploi keeps a .env's line endings, bare CR included", async () =>
     registry.ploi.env,
     "DB_NAME='fixture'\rGQ_TELEMETRY_PRIVATE_KEY=''\rCUSTOM='kept'\rGQ_TELEMETRY_DISABLED='1'\r",
   );
-});
-
-test("telemetry refuses a fleet URL that carries credentials", async () => {
-  const fixture = await site();
-  const sigillo = fakeSigillo();
-  sigillo
-    .secrets(PLATFORM.env, PLATFORM.projectId)
-    .set(
-      "GQ_TELEMETRY_REGISTRY_URL",
-      "https://user:pass-0123456789@telemetry-registry.example.test",
-    );
-  const registry = fakeRegistry();
-
-  const result = await fixture.run(["telemetry", "off", "staging"], {
-    fetch: registry.fetch,
-    exec: sigillo,
-  });
-
-  assert.equal(result.code, 1);
-  assert.match(
-    result.stderr,
-    /GQ_TELEMETRY_REGISTRY_URL must be an HTTPS origin, with no path or credentials/u,
-  );
-  assert.ok(!result.stderr.includes("pass-0123456789"));
-  assert.equal(registry.fetch.requests.length, 0);
 });
 
 test("telemetry ploi never writes over an answer that isn't a .env", async () => {

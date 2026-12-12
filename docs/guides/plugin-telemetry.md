@@ -84,7 +84,7 @@ Ploi site's `.env`, leaving every other line as it is:
 | `GQ_TELEMETRY_PRIVATE_KEY` | the stage's private key, from its Sigillo environment; emptied while the CMS is switched off                                                            |
 | `GQ_TELEMETRY_KEY_ID`      | its key ID, derived from it. The collector sends nothing when it doesn't match the key; emptied with the key                                            |
 | `GQ_TELEMETRY_SITE_ID`     | `gq.ops.json` `project`. Required: the CMS has no other source for it. Set when the credential is delivered, left as it is when the CMS is switched off |
-| `GQ_TELEMETRY_URL`         | the receiver's origin, `GQ_TELEMETRY_RECEIVER_URL` from GQ Platform `ops`. Set with the credential, like the Site ID                                    |
+| `GQ_TELEMETRY_URL`         | the stage's gq-telemetry host (see [The registry's access](#the-registrys-access)). Set with the credential, like the Site ID                           |
 | `GQ_TELEMETRY_DISABLED`    | `1` while the CMS is switched off (see below); emptied once it may send again; else absent                                                              |
 
 `ploi` switches the CMS off whenever it mustn't send: the stage is off in the
@@ -169,31 +169,95 @@ repair that. `--json` prints `siteId`, `stage`, `registered`, `status`,
 
 ## The registry's access
 
-The registry is behind a Cloudflare Access application that admits one
-service token. `gq` sends its Client ID and Secret as `CF-Access-Client-Id`
-and `CF-Access-Client-Secret` on every request. The registry's address and
-token, and the receiver's public origin, are the fleet's, kept once in GQ
-Platform `ops` (see
-[Sigillo secrets](secrets.md#gq-platform-ops-the-telemetry-registry)):
+gq-telemetry runs each stage as its own deployment, on its own host, which
+serves both the receiver (`/v1/snapshots`) and the Site registry
+(`/v1/registry/…`). Each stage's registry is behind its own Cloudflare Access
+application, which admits only that stage's operator service token. `gq`
+sends its Client ID and Secret as `CF-Access-Client-Id` and
+`CF-Access-Client-Secret` on every request.
 
-| Secret                                | What it is                                                                           |
-| ------------------------------------- | ------------------------------------------------------------------------------------ |
-| `GQ_TELEMETRY_REGISTRY_URL`           | the registry's HTTPS origin                                                          |
-| `GQ_TELEMETRY_REGISTRY_CLIENT_ID`     | the Access service token's Client ID                                                 |
-| `GQ_TELEMETRY_REGISTRY_CLIENT_SECRET` | the Access service token's Client Secret                                             |
-| `GQ_TELEMETRY_RECEIVER_URL`           | the receiver's public HTTPS origin, which `ploi` gives the CMS as `GQ_TELEMETRY_URL` |
+| Stage        | Host                               | Operator service token             | Its Client ID and Secret, in GQ Platform `ops`                                                 |
+| ------------ | ---------------------------------- | ---------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `staging`    | `https://telemetry-staging.bnq.pt` | `gq-telemetry-staging-registry`    | `GQ_TELEMETRY_STAGING_REGISTRY_CLIENT_ID`, `GQ_TELEMETRY_STAGING_REGISTRY_CLIENT_SECRET`       |
+| `production` | `https://telemetry.bnq.pt`         | `gq-telemetry-production-registry` | `GQ_TELEMETRY_PRODUCTION_REGISTRY_CLIENT_ID`, `GQ_TELEMETRY_PRODUCTION_REGISTRY_CLIENT_SECRET` |
 
-`gq` reads them per command with your own Sigillo login. GQ Platform `ops`
-wins over a Site's own copy, which is used only while `ops` can't give them,
-with a warning on stderr naming them, never their values
-([gq-platform ADR 0013](https://github.com/Quick-Release/gq-platform/blob/main/docs/adr/0013-fleet-registry-credentials-read-at-use-from-gq-platform-ops.md)).
-The registry's address, Client ID and Secret are one unit, always taken whole
-from one source, so the fleet's token is never sent to a Site's address. `gq`
-never follows a redirect from the registry, so the token can't be forwarded
-either. A refusal is reported by the registry's error code (`access_denied`,
-`key_already_used`, …), never with the token.
+The hosts aren't secret and are fixed in `gq` (`src/telemetry/fleet.mjs`).
+`gq telemetry <stage>` reads only that stage's token, sends it only to that
+stage's host, and `ploi` gives the CMS that same host as `GQ_TELEMETRY_URL`.
+A staging command can never use production's token or host, nor the reverse.
+
+`gq` reads the token per command, with your own Sigillo login, from GQ
+Platform `ops` only
+([gq-platform ADR 0013](https://github.com/Quick-Release/gq-platform/blob/main/docs/adr/0013-fleet-registry-credentials-read-at-use-from-gq-platform-ops.md)):
+never from a Site's Sigillo, the shell or a `.env`, so the read-only agent
+tokens (GQ Platform `agent`) never reach a registry write through `gq`. The
+staging secret is passkey-protected: each `gq telemetry` command that reads
+it waits for a human to approve the read. Without the token, the command
+stops before any request and names the two secrets, never their values.
+`gq` never follows a redirect from the registry, so the token can't be
+forwarded either. A refusal is reported by the registry's error code
+(`access_denied`, `key_already_used`, …), never with the token.
 
 While a Site is offboarded, `provision`, `rotate` and `on` refuse. `revoke`,
 `off` and `status` still work, and so does `ploi` once the stage is off or
 revoked: it then only clears the CMS, setting `GQ_TELEMETRY_DISABLED` and
 emptying the credential, and never delivers a key.
+
+## Bruaa staging pilot: operator steps
+
+The steps a human operator runs for Bruaa's staging key
+([gq-platform#321](https://github.com/Quick-Release/gq-platform/issues/321)).
+A human runs them because the registry write needs the passkey-protected
+staging token: approve Sigillo's passkey prompt whenever a command asks.
+Bruaa's only Ploi CMS is its staging CMS (`gq.ops.json` `ploi.stage` is
+`staging`), and its Sigillo maps `staging`. Run everything from a Bruaa
+checkout on a `@getquick/site` release that has the per-stage registry (the
+first after 0.46.0), after `pnpm install`.
+
+1. Sign in to Sigillo with a login that can read GQ Platform `ops`:
+
+   ```sh
+   pnpm sigillo:login
+   ```
+
+2. In the Ploi dashboard, check that the Bruaa CMS's `.env` sets
+   `WP_ENVIRONMENT_TYPE=staging` (Bruaa's template says `production`).
+   `ploi` refuses to deliver a key otherwise, and never sets it itself.
+3. Create the key pair, store its private key in Bruaa's Sigillo `staging` and
+   register its public key with the staging registry:
+
+   ```sh
+   pnpm exec gq telemetry provision staging
+   ```
+
+4. Check the registered key is the one Sigillo keeps (exit 0):
+
+   ```sh
+   pnpm exec gq telemetry status staging
+   ```
+
+5. Preview, then write the CMS's `.env` lines: the key, its key ID, the Site
+   ID `bruaa`, `GQ_TELEMETRY_URL='https://telemetry-staging.bnq.pt'` and an
+   emptied off switch:
+
+   ```sh
+   pnpm exec gq sigillo run staging -- gq telemetry ploi staging --dry-run
+   pnpm exec gq sigillo run staging -- gq telemetry ploi staging
+   ```
+
+6. Release the CMS, which copies the `.env` into it:
+
+   ```sh
+   pnpm ploi:release
+   ```
+
+7. Check again, then follow gq-telemetry's staging acceptance
+   ([`docs/deploying-staging.md`](https://github.com/Quick-Release/gq-telemetry/blob/main/docs/deploying-staging.md))
+   for the first accepted snapshot after a real WordPress cron run:
+
+   ```sh
+   pnpm exec gq telemetry status staging
+   ```
+
+To exercise the off switch afterwards, `pnpm exec gq telemetry off staging`,
+then steps 5 and 6 again; `on` reverses it the same way.

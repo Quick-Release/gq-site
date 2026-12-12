@@ -19,16 +19,14 @@ const MINIMUM_SECRET_LENGTH = 12;
 const scope = new AsyncLocalStorage();
 
 // The configuration gq reads from Sigillo and prints by design, by name: the
-// CI broker's URL, the GETQUICK CI App's ID, slug and installation, and Plugin
-// telemetry's two addresses. Every other value read is a secret
-// (default-deny), the telemetry registry's client ID included.
+// CI broker's URL and the GETQUICK CI App's ID, slug and installation. Every
+// other value read is a secret (default-deny), the telemetry registry's client
+// IDs included.
 const PUBLIC_SETTINGS = new Set([
   "GQ_CI_BROKER_URL",
   "GQ_CI_GITHUB_APP_ID",
   "GQ_CI_GITHUB_APP_SLUG",
   "GQ_CI_GITHUB_APP_INSTALLATION_ID",
-  "GQ_TELEMETRY_REGISTRY_URL",
-  "GQ_TELEMETRY_RECEIVER_URL",
 ]);
 
 export function isPublicSettingName(name) {
