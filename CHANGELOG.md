@@ -3,6 +3,18 @@
 All notable changes to `@getquick/site` are recorded here. Versions follow
 [Semantic Versioning](https://semver.org/); each release is tagged `v<version>`.
 
+## Unreleased
+
+- **Latest WordPress only.** New Sites start on WordPress 7.2 (both CMS
+  skeletons pin `roots/wordpress` 7.2, up from 7.1.4), and the real-WordPress
+  smokes test that release only. GETQUICK supports only the latest WordPress
+  release; an existing Site adopts it by pinning `roots/wordpress` 7.2 and
+  running `gq release package roots/wordpress`, whose activation's
+  `wp core update-db` upgrades the database (db version 61833 to 64486)
+  ([WordPress core](docs/reference/packages.md#wordpress-core)). 7.2's new
+  `/random/` redirect to a published post stays 404 to anonymous visitors
+  behind the CMS's `content-api.php`, like the rest of its front end.
+
 ## 0.46.0 — 2026-12-05
 
 - **Every Site's CI Worker runs the security checks once a day** (gq-platform
