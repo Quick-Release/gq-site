@@ -35,7 +35,7 @@ import {
   TELEMETRY_URL,
   TELEMETRY_STAGES,
 } from "./credential.mjs";
-import { httpsOrigin, readFleetSettings, RECEIVER_URL } from "./fleet.mjs";
+import { telemetryOrigin } from "./fleet.mjs";
 import { connectRegistry } from "./registry.mjs";
 
 // The Site's local and development environments, refused by name.
@@ -95,10 +95,10 @@ function runIssue(action) {
   return async ({ context, env, exec, fetch, io, interactive, stage, siteId }) => {
     const ui = createReporter(io, interactive);
     ui.intro(`Plugin telemetry · ${action} ${siteId} ${stage}`);
-    const registry = await connectRegistry({ context, env, exec, fetch, io }, siteId);
+    const registry = await connectRegistry({ context, env, exec, fetch }, siteId, stage);
     const secrets = await sigilloSecrets({ context, env, exec }, stage);
 
-    const current = (await registry.read(stage))?.key_id ?? null;
+    const current = (await registry.read())?.key_id ?? null;
     if (action === "provision" && current) {
       throw new Error(
         `${siteId} ${stage} already has telemetry key ${current}; rotate it with gq telemetry rotate ${stage}.`,
@@ -126,7 +126,7 @@ function runIssue(action) {
       );
     }
     ui.step(`Stored ${TELEMETRY_PRIVATE_KEY} in Sigillo ${secrets.name}.`);
-    const record = await registry.registerKey(stage, credential.publicKey);
+    const record = await registry.registerKey(credential.publicKey);
     if (record.key_id !== credential.keyId) {
       throw new Error(
         `The telemetry registry answered with key ${record.key_id ?? "none"}, not ${credential.keyId}.`,
@@ -141,7 +141,7 @@ function runIssue(action) {
 
 // The registry's record for a stage, or a message naming what to do first.
 async function existingRecord(registry, siteId, stage) {
-  const record = await registry.read(stage);
+  const record = await registry.read();
   if (!record) {
     throw new Error(
       `${siteId} ${stage} isn't in the telemetry registry; run gq telemetry provision ${stage} first.`,
@@ -154,9 +154,9 @@ async function existingRecord(registry, siteId, stage) {
 async function runRevoke({ context, env, exec, fetch, io, interactive, stage, siteId }) {
   const ui = createReporter(io, interactive);
   ui.intro(`Plugin telemetry · revoke ${siteId} ${stage}`);
-  const registry = await connectRegistry({ context, env, exec, fetch, io }, siteId);
+  const registry = await connectRegistry({ context, env, exec, fetch }, siteId, stage);
   const { key_id: revoked } = await existingRecord(registry, siteId, stage);
-  await registry.revokeKey(stage);
+  await registry.revokeKey();
   ui.outro(
     `Revoked ${siteId} ${stage}'s telemetry key${revoked ? ` ${revoked}` : ""}: the receiver rejects its snapshots until gq telemetry provision ${stage} issues a new one.`,
   );
@@ -169,9 +169,9 @@ function runSwitch(status) {
   return async ({ context, env, exec, fetch, io, interactive, stage, siteId }) => {
     const ui = createReporter(io, interactive);
     ui.intro(`Plugin telemetry · ${status === "off" ? "off" : "on"} ${siteId} ${stage}`);
-    const registry = await connectRegistry({ context, env, exec, fetch, io }, siteId);
+    const registry = await connectRegistry({ context, env, exec, fetch }, siteId, stage);
     await existingRecord(registry, siteId, stage);
-    await registry.setStatus(stage, status);
+    await registry.setStatus(status);
     ui.outro(
       `${
         status === "off"
@@ -187,9 +187,9 @@ function runSwitch(status) {
 // key its Sigillo environment keeps (by the key ID derived from it), so the CMS that gets that Sigillo key can send. A Site
 // switched off still passes, and says so.
 async function runStatus({ context, parsed, env, exec, fetch, io, stage, siteId }) {
-  const registry = await connectRegistry({ context, env, exec, fetch, io }, siteId);
+  const registry = await connectRegistry({ context, env, exec, fetch }, siteId, stage);
   const secrets = await sigilloSecrets({ context, env, exec }, stage);
-  const record = await registry.read(stage);
+  const record = await registry.read();
   const sigilloKeyId = keyIdOfPrivateKey(await readPrivateKey(secrets));
 
   const keyId = record?.key_id ?? null;
@@ -238,7 +238,8 @@ async function readPrivateKey(secrets) {
 //   key from the stage's Sigillo environment, and the key ID derived from it,
 //   which must be the registered one. Without a registered key (revoked), the
 //   two lines are emptied, so the collector has no credential.
-// - the Site ID and the receiver's origin (GQ Platform `ops`).
+// - the Site ID and the stage's receiver origin (fleet.mjs), never another
+//   stage's.
 // - the Site's own off switch, mirroring the stage's registry status: set while
 //   it is off, emptied once it is on again.
 //
@@ -263,7 +264,7 @@ async function runPloi({ context, parsed, env, exec, fetch, io, interactive, sta
     serverId: ops.ploi.serverId,
     fetch,
   });
-  const registry = await connectRegistry({ context, env, exec, fetch, io }, siteId);
+  const registry = await connectRegistry({ context, env, exec, fetch }, siteId, stage);
   const record = await existingRecord(registry, siteId, stage);
   const switchedOff = record.status === "off";
   // An offboarded Site's CMS may only be cleared. It never gets a key again
@@ -279,9 +280,7 @@ async function runPloi({ context, parsed, env, exec, fetch, io, interactive, sta
   // emptied) depends on the registry's record alone: it reads neither a seed
   // nor the receiver, so nothing missing there can stop it.
   const clearing = switchedOff || !record.key_id || offboarded;
-  const delivery = clearing
-    ? null
-    : await deliverySettings({ context, env, exec, io, stage, record });
+  const delivery = clearing ? null : await deliverySettings({ context, env, exec, stage, record });
 
   const ui = createReporter(io, interactive);
   ui.intro(`Ploi .env · Plugin telemetry ${siteId} ${stage}`);
@@ -360,8 +359,9 @@ function wordpressStageOf(source) {
 }
 
 // What a CMS that may send gets: the stage's private key from Sigillo, its
-// derived key ID, which must be the registered one, and the receiver's origin.
-async function deliverySettings({ context, env, exec, io, stage, record }) {
+// derived key ID, which must be the registered one, and the stage's receiver
+// origin, the same host as the registry it was checked against.
+async function deliverySettings({ context, env, exec, stage, record }) {
   const secrets = await sigilloSecrets({ context, env, exec }, stage);
   const privateKey = await readPrivateKey(secrets);
   if (!privateKey) {
@@ -375,8 +375,7 @@ async function deliverySettings({ context, env, exec, io, stage, record }) {
       `Sigillo ${secrets.name} keeps key ${keyId ?? "that isn't a 32-byte seed"}, not the registered ${record.key_id}: run gq telemetry rotate ${stage}.`,
     );
   }
-  const receiver = await readFleetSettings({ context, env, exec, io }, [RECEIVER_URL]);
-  return { privateKey, keyId, receiverOrigin: httpsOrigin(RECEIVER_URL, receiver[RECEIVER_URL]) };
+  return { privateKey, keyId, receiverOrigin: telemetryOrigin(stage) };
 }
 
 // Empty values for those of `names` the .env assigns anywhere (exported,

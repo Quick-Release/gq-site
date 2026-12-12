@@ -1,71 +1,57 @@
-// The fleet's Plugin telemetry settings, kept once in GQ Platform `ops` beside
-// the CI App and the registry logins: gq-telemetry's Site registry address
-// and Access service token, and the receiver's public origin. gq reads them
-// per command, into memory, through the Site's Sigillo CLI and the operator's
-// own login, by the fleet registry credentials' precedence (gq-platform
-// ADR 0013, sigillo/registry-credentials.mjs).
+// The fleet's Plugin telemetry settings, one set per stage, since gq-telemetry
+// runs each stage as its own deployment: its own host, which serves both the
+// receiver (/v1/snapshots) and the Site registry (/v1/registry/…), and its
+// own operator Access service token, which that stage's registry alone
+// admits (gq-telemetry docs/deploying-staging.md, docs/deploying-production.md).
+//
+// The hosts aren't secret, so they're fixed here, by stage. The tokens are
+// kept once in GQ Platform `ops`, and gq reads them per command, into memory,
+// through the Site's Sigillo CLI and the operator's own login (gq-platform
+// ADR 0013). A stage's token is only ever read by its own name and sent to its
+// own host, so a staging command can never use production's token or host,
+// nor the reverse. They're read from `ops` only, never from a Site's copy or
+// the shell, so a read-only agent token (GQ Platform `agent`) never reaches a
+// registry write through gq.
 
-import { isPublicSettingName, registerSecret } from "../cli/secret-output.mjs";
-import { PLATFORM_LOCATION, PLATFORM_NAME } from "../sigillo/platform.mjs";
+import { PLATFORM_LOCATION } from "../sigillo/platform.mjs";
 import { readPlatformValues } from "../sigillo/registry-credentials.mjs";
 
-// The receiver's public HTTPS origin, which the CMS sends snapshots to.
-export const RECEIVER_URL = "GQ_TELEMETRY_RECEIVER_URL";
+// Each stage's gq-telemetry host: its registry and its receiver, which the CMS
+// sends snapshots to (the collector adds /v1/snapshots).
+export const TELEMETRY_ORIGINS = Object.freeze({
+  staging: "https://telemetry-staging.bnq.pt",
+  production: "https://telemetry.bnq.pt",
+});
 
-// `names`, one unit (an address and the token sent to it), → their values,
-// by gq-platform ADR 0013's precedence: GQ Platform `ops` wins. A Site's own
-// copy (in its Sigillo environment, or the shell) is used only while `ops`
-// can't give the whole unit, with a warning on stderr naming it, never its
-// values. The unit always comes whole from one source, so the fleet's token is
-// never sent to a Site's address. Throws naming the unit when neither has all
-// of it, and why `ops` didn't.
-export async function readFleetSettings({ context, env, exec, io }, names) {
-  const platform = await readPlatformValues({ context, env, exec }, names);
-  if (names.every((name) => platform.values[name])) {
-    return Object.fromEntries(names.map((name) => [name, platform.values[name]]));
+// The stage's gq-telemetry origin. Throws for any other stage.
+export function telemetryOrigin(stage) {
+  if (!Object.hasOwn(TELEMETRY_ORIGINS, stage)) {
+    throw new Error(`Plugin telemetry has no ${stage} stage. Use staging or production.`);
   }
-  const copy = Object.fromEntries(
-    names.map((name) => [name, (context.env?.[name] ?? env[name])?.trim()]),
-  );
-  const many = names.length > 1;
-  if (!names.every((name) => copy[name])) {
+  return TELEMETRY_ORIGINS[stage];
+}
+
+// The names in GQ Platform `ops` of the stage's operator service token (the
+// gq-telemetry-<stage>-registry token's Client ID and Secret).
+export function registryTokenNames(stage) {
+  telemetryOrigin(stage);
+  const prefix = `GQ_TELEMETRY_${stage.toUpperCase()}_REGISTRY_CLIENT`;
+  return Object.freeze({ id: `${prefix}_ID`, secret: `${prefix}_SECRET` });
+}
+
+// The stage's operator service token, { id, secret }, from GQ Platform `ops`.
+// Throws naming the two (never their values) and why `ops` didn't give them.
+export async function readRegistryToken({ context, env, exec }, stage) {
+  const names = registryTokenNames(stage);
+  const { values, problem } = await readPlatformValues({ context, env, exec }, [
+    names.id,
+    names.secret,
+  ]);
+  if (!values[names.id] || !values[names.secret]) {
     throw new Error(
-      `${names.join(", ")} ${many ? "are" : "is"} missing: gq reads ${many ? "them" : "it"} from ` +
-        `${PLATFORM_LOCATION}${many ? ", all together" : ""}, and ${platform.problem}.`,
+      `${names.id} and ${names.secret} are missing: gq reads ${stage}'s registry token only from ` +
+        `${PLATFORM_LOCATION}, and ${problem}.`,
     );
   }
-  for (const [name, value] of Object.entries(copy)) {
-    if (!isPublicSettingName(name)) registerSecret(value);
-  }
-  io.err(
-    `gq: using this Site's own ${listOf(names)} instead of the fleet's in ${PLATFORM_NAME}: ` +
-      `${platform.problem}. Once gq can read ${many ? "them" : "it"} there, delete the Site's copy.`,
-  );
-  return copy;
-}
-
-function listOf(names) {
-  return names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
-}
-
-// The HTTPS origin setting `name` holds; anything with credentials or a path is
-// refused, never trimmed.
-export function httpsOrigin(name, value) {
-  let url;
-  try {
-    url = new URL(value);
-  } catch {
-    url = null;
-  }
-  if (
-    url?.protocol !== "https:" ||
-    url.username ||
-    url.password ||
-    url.pathname !== "/" ||
-    url.search ||
-    url.hash
-  ) {
-    throw new Error(`${name} must be an HTTPS origin, with no path or credentials (https://host).`);
-  }
-  return url.origin;
+  return { id: values[names.id], secret: values[names.secret] };
 }

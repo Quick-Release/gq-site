@@ -3,6 +3,23 @@
 All notable changes to `@getquick/site` are recorded here. Versions follow
 [Semantic Versioning](https://semver.org/); each release is tagged `v<version>`.
 
+## Unreleased
+
+- **`gq telemetry <stage>` uses that stage's gq-telemetry deployment.** The
+  registry and receiver are `https://telemetry-staging.bnq.pt` for `staging`
+  and `https://telemetry.bnq.pt` for `production`, fixed in `gq`, and the
+  registry token is the stage's operator token from GQ Platform `ops`:
+  `GQ_TELEMETRY_STAGING_REGISTRY_CLIENT_ID` and `_CLIENT_SECRET`, or
+  `GQ_TELEMETRY_PRODUCTION_REGISTRY_CLIENT_ID` and `_CLIENT_SECRET`. A
+  staging command can never send production's token or reach its host, nor
+  the reverse, and `gq telemetry ploi <stage>` gives the CMS that stage's host
+  as `GQ_TELEMETRY_URL`. The single `GQ_TELEMETRY_REGISTRY_URL`,
+  `GQ_TELEMETRY_REGISTRY_CLIENT_ID`, `GQ_TELEMETRY_REGISTRY_CLIENT_SECRET` and
+  `GQ_TELEMETRY_RECEIVER_URL` are no longer read: GQ Platform `ops` never held
+  them. The token is read from `ops` only, never from a Site's copy or the
+  shell. See
+  [Bruaa staging pilot: operator steps](docs/guides/plugin-telemetry.md#bruaa-staging-pilot-operator-steps).
+
 ## 0.46.0 — 2026-12-05
 
 - **Every Site's CI Worker runs the security checks once a day** (gq-platform
