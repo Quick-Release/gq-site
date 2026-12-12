@@ -191,7 +191,7 @@ async function server({ core, plugins }) {
           version: "0.4.3",
           extra: { "installer-name": "gq-config" },
         },
-        { name: "roots/wordpress-no-content", type: "wordpress-core", version: "7.1.4" },
+        { name: "roots/wordpress-no-content", type: "wordpress-core", version: "7.2" },
         { name: "vlucas/phpdotenv", type: "library", version: "v5.6.2" },
       ],
     }),

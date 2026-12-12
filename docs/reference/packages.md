@@ -281,7 +281,7 @@ to a release by setting the caret constraint again and updating the package.
 
 GETQUICK supports only the latest WordPress release. There is no supported
 minimum, previous minor or floor. Both CMS skeletons pin `roots/wordpress`
-exactly, to the same version (7.1.4 today), and that pin is the only core
+exactly, to the same version (7.2 today), and that pin is the only core
 version this repository tests: the `cms-rest-gate` CI job and the
 `cms-content` and `cms-polylang` smoke scripts download the version the
 content skeleton pins, and nothing tests an older core. Bump the pin in both skeletons whenever WordPress
