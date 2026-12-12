@@ -32,7 +32,7 @@ const COMPOSER_TEXT = `{
     "php": ">=8.3",
     "getquick/alpha":   "^0.3.1",
     "getquick/beta": "^1.2.0",
-    "roots/wordpress": "7.1.4",
+    "roots/wordpress": "7.2",
     "wp-plugin/site-specific": "^4.0"
   },
   "require-dev": { "getquick/alpha": "^0.3.1" },
