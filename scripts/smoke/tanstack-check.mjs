@@ -19,6 +19,39 @@ function run(command, args, cwd = root) {
   if (result.error) throw result.error;
   assert.equal(result.status, 0, `${command} ${args.join(" ")}`);
 }
+function git(args) {
+  run("git", ["-c", "user.name=gq smoke", "-c", "user.email=smoke@example.test", ...args]);
+}
+function porcelain() {
+  const result = spawnSync("git", ["status", "--porcelain"], { cwd: root, encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout;
+}
+// TanStack Router writes src/routeTree.gen.ts on every dev and build. The
+// Site commits it through its own pre-commit hook (`vp staged`, root
+// vite.config.ts), which must leave it as the router wrote it; the next build
+// then rewrites it byte for byte, so dev and build leave the tree clean (a
+// Site on 0.46.0 got a formatting-only diff after each one).
+async function routeTreeIsStable() {
+  const path = "apps/frontend/src/routeTree.gen.ts";
+  const written = await readFile(join(root, path), "utf8");
+  assert.match(
+    written,
+    /from "\.\/routes\/__root";\n/u,
+    "the router writes double quotes and semicolons",
+  );
+  assert.equal(porcelain(), `?? ${path}\n`);
+  git(["add", path]);
+  run("pnpm", ["exec", "vp", "staged"]);
+  assert.equal(
+    await readFile(join(root, path), "utf8"),
+    written,
+    "vp staged reformatted the route tree",
+  );
+  git(["commit", "--quiet", "--no-verify", "-m", "Route tree"]);
+  run("pnpm", ["--filter", "@orbit/frontend", "build"]);
+  assert.equal(porcelain(), "", "a second build changed the committed tree");
+}
 async function json(path, change) {
   const full = join(root, path);
   const object = JSON.parse(await readFile(full, "utf8"));
@@ -45,7 +78,11 @@ try {
     pkg.devDependencies.miniflare = "5.20261023.0-beta";
   });
   run("pnpm", ["install", "--no-frozen-lockfile"]);
+  // Everything so far, committed, so the builds below must leave no diff.
+  git(["add", "-A"]);
+  git(["commit", "--quiet", "--no-verify", "-m", "Generated"]);
   run("pnpm", ["--filter", "@orbit/frontend", "check"]);
+  await routeTreeIsStable();
   run("pnpm", ["--filter", "@orbit/infrastructure", "check"]);
   const migrations = join(root, "apps/frontend/node_modules/@getquick/content/migrations");
   const historical = {

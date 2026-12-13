@@ -12,9 +12,9 @@ test("generated site hooks exclude imported skills from formatting and linting",
     { defineConfig: (value) => value },
   );
   for (const tool of ["fmt", "lint"]) {
-    assert.deepEqual(Array.from(config[tool].ignorePatterns), [
-      ".agents/skills/**",
-      ".claude/skills/**",
-    ]);
+    const ignored = Array.from(config[tool].ignorePatterns);
+    for (const skills of [".agents/skills/**", ".claude/skills/**"]) {
+      assert.ok(ignored.includes(skills), `${tool} ignores ${skills}`);
+    }
   }
 });
