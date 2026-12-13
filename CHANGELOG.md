@@ -3,6 +3,27 @@
 All notable changes to `@getquick/site` are recorded here. Versions follow
 [Semantic Versioning](https://semver.org/); each release is tagged `v<version>`.
 
+## Unreleased
+
+### Fixed
+
+- **A TanStack Frontend's route tree no longer changes on every dev and
+  build.** TanStack Router rewrites `apps/frontend/src/routeTree.gen.ts` on
+  each `vp dev` and `vp build` in its own style, and a Site's pre-commit hook
+  (`vp staged`, the root `vite.config.ts`) reformatted it with Oxfmt, so each
+  run left a formatting-only diff. The managed root `vite.config.ts` now
+  excludes `apps/frontend/src/routeTree.gen.ts` from `fmt` and `lint`, for
+  content and commerce Sites alike, and the TanStack content Frontend
+  skeleton's `vite.config.ts` matches the commerce one: `defineConfig` from
+  `vite-plus`, the router writing double quotes and semicolons
+  (`tanstackStart({ router: { quoteStyle: "double", semicolons: true } })`),
+  and the route tree in its own `fmt` and `lint` `ignorePatterns`. An
+  existing Site gets the root change from `gq sync`; its Frontend's
+  `vite.config.ts` is its own, so it adds the router option and ignores by
+  hand, then runs `vp build` once and commits the route tree as the router
+  writes it. A Site that worked around this with a root `.prettierignore`
+  listing the route tree can delete it.
+
 ## 0.48.0 — 2026-12-12
 
 - **Latest WordPress only.** New Sites start on WordPress 7.2 (both CMS

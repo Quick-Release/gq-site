@@ -20,8 +20,9 @@ pnpm build          # vp build
 ```
 
 Routes live in `src/routes` (file-based); `src/routeTree.gen.ts` is generated
-from them by the TanStack Start plugin on `vp dev` and `vp build`. Commit it,
-so the type check doesn't need a build first.
+from them by the TanStack Start plugin on `vp dev` and `vp build`. Commit it
+as the plugin writes it, so the type check doesn't need a build first; the
+formatter and linter leave it alone.
 
 ## The storefront Runtime
 

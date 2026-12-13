@@ -36,7 +36,11 @@ as before; no second framework-specific CMS or package upgrade mechanism is adde
 `pnpm frontend:dev` runs at port 4321 and uses the public GraphQL env variable.
 Only development explicitly allows live delivery without a store. Production
 answers 503 before preparation. `pnpm check` builds the route tree and checks
-types. `infra:check` checks deployment. Doctor requires Vite and Router instead
+types. TanStack Router writes `src/routeTree.gen.ts` on every dev and build;
+commit it as the router writes it. The Frontend's `vite.config.ts` has the
+router write double quotes and semicolons, and both it and the managed root
+`vite.config.ts` keep the file out of `vp fmt` and `vp lint`, so the
+pre-commit hook leaves it alone and a build leaves no diff. `infra:check` checks deployment. Doctor requires Vite and Router instead
 of Astro config, and checks the TanStack form route when forms are configured.
 
 ## Adoption
@@ -141,7 +145,9 @@ prevents.
 ## Verification
 
 `node scripts/smoke/tanstack-check.mjs` creates a disposable consumer using this
-checkout. It installs dependencies, checks app and infra, verifies the historical
+checkout. It installs dependencies, checks app and infra, commits the route
+tree the build wrote through the Site's own pre-commit `vp staged`, which must
+leave it unchanged, and builds again, which must leave `git status` clean. It verifies the historical
 publication SQL hashes, builds with the pinned Alchemy's actual Cloudflare Vite
 plugin, and executes the emitted Worker in workerd. No account, secret, Alchemy
 plan or deploy is used. `KEEP=1` retains the proof. The Astro smokes
