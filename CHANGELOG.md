@@ -3,7 +3,7 @@
 All notable changes to `@getquick/site` are recorded here. Versions follow
 [Semantic Versioning](https://semver.org/); each release is tagged `v<version>`.
 
-## Unreleased
+## 0.48.1 — 2026-12-14
 
 - **`gq ploi events` and `gq site check`'s `cms-events` read every page of a
   server's crontabs.** They read only Ploi's first page (15 crontabs), so on a
