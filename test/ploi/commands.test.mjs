@@ -430,7 +430,9 @@ test("release package updates one package, commits composer.lock and deploys tha
 
   assert.equal(result.code, 0, result.stderr);
   const commands = exec.calls.map(({ command, args }) => [command, ...args].join(" "));
-  const update = commands.indexOf("composer update getquick/gq-design --no-interaction");
+  const update = commands.indexOf(
+    "composer update getquick/gq-design --with-dependencies --no-interaction",
+  );
   const commit = commands.indexOf(
     "git commit -m Update getquick/gq-design to dev-main (b18a61aa565a)",
   );

@@ -307,6 +307,15 @@ function createRelease({ config, root, env, exec, io }) {
   return { readVersion, writeVersion, sync, check, tag, push, git, runCommand, stage };
 }
 
+// The Composer arguments that update one package of the CMS's lock, with the
+// dependencies it alone brings (not other root requirements). Without them a
+// package that pins its dependency exactly can't move: roots/wordpress 7.2
+// requires roots/wordpress-no-content 7.2, which a partial update keeps at the
+// locked 7.1.4 (#224).
+export function packageUpdateArgs(name) {
+  return ["update", name, "--with-dependencies", "--no-interaction"];
+}
+
 // `gq release package <composer-package>`: a fast redeploy of one Composer
 // package. Updates just that package in apps/cms/composer.lock (with the
 // registry login, like `gq cms composer update`), prepares the release at the
@@ -325,7 +334,7 @@ async function releasePackage(name, { release, context, env, fetch, exec, io, in
   const before = lockedPackage(await readLockFile(root), name);
 
   io.out(`Updating ${name} in ${COMPOSER_LOCK}.`);
-  await composerDependencyChange(join(root, CMS_PATH), ["update", name, "--no-interaction"], {
+  await composerDependencyChange(join(root, CMS_PATH), packageUpdateArgs(name), {
     exec,
     env,
     stdio: "inherit",

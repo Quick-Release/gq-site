@@ -73,7 +73,9 @@ version.
   Cloudflare CI deploys the pushed `v*` tag.
 
 - `release package <composer-package>` redeploys the CMS with one Composer
-  package updated. From a clean tree it runs `composer update <package>` in
+  package updated. From a clean tree it runs
+  `composer update <package> --with-dependencies` (so a package that pins
+  its own dependency exactly, like `roots/wordpress`, moves with it) in
   `apps/cms` with the host Composer and the registry login (as
   `gq cms composer update` does), syncs and checks the current `VERSION`
   (as `release prepare` does, without a bump), commits the changed tracked
