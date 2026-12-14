@@ -3,6 +3,17 @@
 All notable changes to `@getquick/site` are recorded here. Versions follow
 [Semantic Versioning](https://semver.org/); each release is tagged `v<version>`.
 
+## 0.48.3 — 2026-12-15
+
+- **`gq release package` can upgrade WordPress core.** It ran
+  `composer update <package>`, a partial update that kept
+  `roots/wordpress-no-content` at its locked version, so adopting 0.48.0's
+  WordPress 7.2 failed ("fixed to 7.1.4 (lock file version) by a partial
+  update") before anything was committed or deployed. It now runs
+  `composer update <package> --with-dependencies`, which also moves the
+  package's own dependencies and leaves other root requirements alone
+  ([#224](https://github.com/Quick-Release/gq-site/issues/224)).
+
 ## 0.48.2 — 2026-12-14
 
 - **`gq site check` catches form posts that can't reach Gravity Forms.** Gravity
@@ -18,17 +29,6 @@ All notable changes to `@getquick/site` are recorded here. Versions follow
   ([#222](https://github.com/Quick-Release/gq-site/issues/222)). A Site with
   `forms` adds those lines to its own copy, or enables the API in Forms →
   Settings → REST API, and releases the CMS.
-
-## Unreleased
-
-- **`gq release package` can upgrade WordPress core.** It ran
-  `composer update <package>`, a partial update that kept
-  `roots/wordpress-no-content` at its locked version, so adopting 0.48.0's
-  WordPress 7.2 failed ("fixed to 7.1.4 (lock file version) by a partial
-  update") before anything was committed or deployed. It now runs
-  `composer update <package> --with-dependencies`, which also moves the
-  package's own dependencies and leaves other root requirements alone
-  ([#224](https://github.com/Quick-Release/gq-site/issues/224)).
 
 ## 0.48.1 — 2026-12-14
 
