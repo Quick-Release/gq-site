@@ -6,9 +6,10 @@
 //   and frontend.run.ts declares a secret only when its variable is set. A
 //   deploy that would drop a secret the Worker has bound is refused unless
 //   `--drop-secret <NAME>` names it.
-// - From beta.85 Alchemy upgrades the account's Cloudflare state store to v8
-//   whenever `--yes` is passed, a `--dry-run` included, and older Alchemy
-//   can't plan or deploy against a v8 store. The upgrade happens only with
+// - From beta.85 Alchemy upgrades the account's Cloudflare state store to the
+//   protocol it speaks (v8 from beta.85, v9 from beta.88) whenever `--yes` is
+//   passed, a `--dry-run` included, and older Alchemy can't plan or deploy
+//   against the upgraded store. The upgrade happens only with
 //   `--upgrade-state-store`.
 // - A plan (`--dry-run`) is read by a machine check: a replaced, deleted or
 //   orphaned resource, an unbound binding or a removed env entry fails it,
@@ -110,7 +111,28 @@ export async function stateStoreVersion({ accountId, token, fetch = globalThis.f
   return Number.isInteger(version) ? version : 7;
 }
 
-/** The state-store protocol an `@alchemy.run/cloudflare` version speaks. */
+/**
+ * The state-store protocol an `@alchemy.run/cloudflare` version speaks: its
+ * `STORE_VERSION`. beta.85 to beta.87 ship 8, beta.88 ships 9 (gq-site#216).
+ * A beta past the newest known one is taken to speak that one's protocol;
+ * move the table when the Blueprint pins a beta that changes it.
+ */
+const STORE_PROTOCOLS = [
+  [88, 9],
+  [85, 8],
+];
+
+// The betas that speak `protocol`, for messages: "beta.85 to beta.87".
+function oldestSpeaking(protocol) {
+  const index = STORE_PROTOCOLS.findIndex(([, version]) => version === protocol);
+  if (index === -1) return `@alchemy.run/cloudflare beta.${STORE_PROTOCOLS.at(-1)[0] - 1} or older`;
+  const from = STORE_PROTOCOLS[index][0];
+  const next = STORE_PROTOCOLS[index - 1]?.[0];
+  return next === undefined
+    ? `@alchemy.run/cloudflare beta.${from} or newer`
+    : `@alchemy.run/cloudflare beta.${from} to beta.${next - 1}`;
+}
+
 export function storeProtocolOf(cloudflareVersion) {
   const beta = /^2\.0\.0-beta\.(\d+)$/u.exec(cloudflareVersion ?? "");
   if (beta === null) {
@@ -118,7 +140,8 @@ export function storeProtocolOf(cloudflareVersion) {
       `@alchemy.run/cloudflare ${cloudflareVersion} isn't a 2.0.0 beta this deploy knows the state-store protocol of.`,
     );
   }
-  return Number(beta[1]) >= 85 ? 8 : 7;
+  const number = Number(beta[1]);
+  return STORE_PROTOCOLS.find(([from]) => number >= from)?.[1] ?? 7;
 }
 
 /**
@@ -303,9 +326,9 @@ export async function guardedFrontendDeploy({
     return 1;
   }
 
-  // The account's store and this Alchemy. beta.85+ upgrades a v7 store on
+  // The account's store and this Alchemy. beta.85+ upgrades an older store on
   // any `--yes` run, and the upgrade can't be undone: every Alchemy project
-  // in the account still on beta.84 or older stops deploying.
+  // in the account still speaking the older protocol stops deploying.
   if (store !== undefined && store > protocol) {
     error(
       `The account's Alchemy state store runs v${store}, newer than the v${protocol} this ` +
@@ -319,9 +342,9 @@ export async function guardedFrontendDeploy({
     error(
       `The account's Alchemy state store runs v${store}; @alchemy.run/cloudflare ${cloudflareVersion} ` +
         `upgrades it to v${protocol} on this ${dryRun ? "plan" : "deploy"}. The upgrade is account-wide ` +
-        "and can't be undone: afterwards no Alchemy project in the account on beta.84 or older can " +
-        "plan or deploy. It happens once, in the hop-2 cutover window, on the first Site " +
-        "(CHANGELOG 0.44.0). If this is that run, pass --upgrade-state-store.",
+        `and can't be undone: afterwards no Alchemy project in the account that speaks v${store} ` +
+        `(${oldestSpeaking(store)}) can plan or deploy. It happens once per account, in an agreed ` +
+        "cutover window, on the first Site. If this is that run, pass --upgrade-state-store.",
     );
     return 1;
   }

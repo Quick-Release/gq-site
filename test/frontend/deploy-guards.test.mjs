@@ -55,6 +55,10 @@ test("the store protocol follows the installed @alchemy.run/cloudflare", () => {
   assert.equal(storeProtocolOf("2.0.0-beta.84"), 7);
   assert.equal(storeProtocolOf("2.0.0-beta.85"), 8);
   assert.equal(storeProtocolOf("2.0.0-beta.86"), 8);
+  assert.equal(storeProtocolOf("2.0.0-beta.87"), 8);
+  // beta.88 ships STORE_VERSION = 9 (gq-site#216).
+  assert.equal(storeProtocolOf("2.0.0-beta.88"), 9);
+  assert.equal(storeProtocolOf("2.0.0-beta.89"), 9);
   assert.throws(() => storeProtocolOf("2.0.0"), /protocol/u);
 });
 
@@ -148,7 +152,14 @@ const WORKER = {
   compatibility_flags: ["new_module_registry"],
 };
 
-async function deploy({ argv, env = {}, api, output = "", status = 0 }) {
+async function deploy({
+  argv,
+  env = {},
+  api,
+  output = "",
+  status = 0,
+  cloudflareVersion = "2.0.0-beta.86",
+}) {
   const messages = { log: [], error: [] };
   const runs = [];
   const code = await guardedFrontendDeploy({
@@ -156,7 +167,7 @@ async function deploy({ argv, env = {}, api, output = "", status = 0 }) {
     env: { CLOUDFLARE_API_TOKEN: "token", ...env },
     accountId: ACCOUNT,
     scriptName: "example-fe",
-    cloudflareVersion: "2.0.0-beta.86",
+    cloudflareVersion,
     fetch: api.fetch,
     log: (line) => messages.log.push(line),
     error: (line) => messages.error.push(line),
@@ -226,6 +237,35 @@ test("a store newer than the installed Alchemy is refused", async () => {
   });
   assert.equal(result.code, 1);
   assert.match(result.error[0], /runs v9, newer than the v8/u);
+});
+
+const V9 = [{ name: "ALCHEMY_STATE_STORE_VERSION", type: "plain_text", text: "9" }];
+
+test("beta.88 plans against a v9 store without --yes", async () => {
+  const result = await deploy({
+    argv: ["--dry-run", "--detailed"],
+    env: { CONSENT_READ_TOKEN: "x" },
+    api: cloudflare({ store: V9, worker: WORKER }),
+    output: await fixture("clean.beta86.txt"),
+    cloudflareVersion: "2.0.0-beta.88",
+  });
+  assert.equal(result.code, 0, result.error.join("\n"));
+  assert.equal(result.runs[0].includes("--yes"), false);
+});
+
+test("beta.88 never upgrades a v8 store without --upgrade-state-store", async () => {
+  const result = await deploy({
+    argv: ["--dry-run", "--detailed"],
+    env: { CONSENT_READ_TOKEN: "x" },
+    api: cloudflare({ store: V8, worker: WORKER }),
+    cloudflareVersion: "2.0.0-beta.88",
+  });
+  assert.equal(result.code, 1);
+  assert.deepEqual(result.runs, []);
+  assert.match(
+    result.error.join("\n"),
+    /runs v8; .*beta\.88 upgrades it to v9 .*speaks v8 \(@alchemy\.run\/cloudflare beta\.85 to beta\.87\)/su,
+  );
 });
 
 test("on a v8 store a plan runs without --yes and passes the plan check", async () => {
