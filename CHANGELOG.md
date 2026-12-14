@@ -3,7 +3,7 @@
 All notable changes to `@getquick/site` are recorded here. Versions follow
 [Semantic Versioning](https://semver.org/); each release is tagged `v<version>`.
 
-## Unreleased
+## 0.48.2 — 2026-12-14
 
 - **`gq site check` catches form posts that can't reach Gravity Forms.** Gravity
   Forms registers its REST submissions route (`/wp-json/gf/v2/forms/<id>/submissions`)
