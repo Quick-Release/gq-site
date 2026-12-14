@@ -61,7 +61,9 @@ The Site must be on the content package pair (`"contentRuntime": "package"`,
 2. **Install Gravity Forms in the CMS** and add `gravityforms` to
    `gq.ops.json` `wordpress.plugins`, so the CMS deploy activates it. See
    [Installing Gravity Forms](#installing-gravity-forms): it comes from
-   Gravity Forms' own Composer registry, whose login is the Site's license.
+   Gravity Forms' own Composer registry, whose login is the Site's license,
+   and the CMS deploy registers the license and enables Gravity Forms' REST
+   API, where the form route posts.
 3. **Declare forms** in `gq.ops.json`:
 
    ```json
@@ -166,10 +168,20 @@ cms:composer`). Each command prompts for the value:
    `composer install`. `pnpm ploi:release` and `pnpm ci:deploy` refuse to run
    while the login's secret is missing, rather than fail on the server.
 
-5. **Register the license on the CMS**, so Gravity Forms gets its updates and
-   add-ons. The deploy has the key already, in `$COMPOSER_AUTH`'s
-   `composer.gravity.io` username, and a deploy extension can save it,
-   without the key ever reaching the repository, argv or the deploy log.
+5. **Register the license and enable the REST API on the CMS.** The license
+   gives Gravity Forms its updates and add-ons. The deploy already has the
+   key in `$COMPOSER_AUTH`'s `composer.gravity.io` username, and a deploy
+   extension can save it without the key ever reaching the repository, argv
+   or the deploy log. The REST API is where the form route posts
+   (`/wp-json/gf/v2/forms/<id>/submissions`). Gravity Forms registers those
+   routes only while its REST API is enabled (Forms → Settings → REST API),
+   and a fresh install has it disabled. While it is off, every post gets
+   `404 rest_no_route` and the form route answers that the form couldn't be
+   sent. Enabling it opens nothing to anonymous callers beyond the
+   submissions route: [the CMS's REST gate](#the-cmss-rest-gate) keeps the
+   rest of `/wp-json` closed, and `content-api.php` answers 404 to
+   anonymous requests for the CMS's other pages, including Gravity Forms'
+   legacy `/gravityformsapi/`. The extension leaves API keys alone.
    `apps/cms/scripts/configure-gravity-forms.php`:
 
    ```php
@@ -192,7 +204,16 @@ cms:composer`). Each command prompts for the value:
        WP_CLI::error('Gravity Forms could not register the configured license.');
    }
 
-   WP_CLI::success('Gravity Forms is active and its license is configured.');
+   // The form route posts to gf/v2, which Gravity Forms registers only while
+   // its REST API is enabled (Forms → Settings → REST API).
+   $api = get_option('gravityformsaddon_gravityformswebapi_settings');
+   $api = is_array($api) ? $api : [];
+   if (empty($api['enabled'])) {
+       $api['enabled'] = '1';
+       update_option('gravityformsaddon_gravityformswebapi_settings', $api);
+   }
+
+   WP_CLI::success('Gravity Forms is active, its license is configured and its REST API is enabled.');
    ```
 
    and `deploy/ploi/admin.d/20-gravity-forms.sh`, which runs after
@@ -205,7 +226,12 @@ cms:composer`). Each command prompts for the value:
    wp eval-file scripts/configure-gravity-forms.php
    ```
 
-   Then release the CMS (`pnpm ploi:release`, or a CI release).
+   Then release the CMS (`pnpm ploi:release`, or a CI release). A Site
+   whose extension predates the REST API lines adds them and releases the
+   CMS. Locally, enable the API once in Forms → Settings → REST API, or run
+   `ddev wp eval-file scripts/configure-gravity-forms.php` with the same
+   `COMPOSER_AUTH`. `pnpm site:check` fails while the API is off
+   ([Readiness](#readiness)).
 
 ## Rendering
 
@@ -289,6 +315,10 @@ request passes only when all of these hold:
 - gq-content's forms module reports Gravity Forms active
   (`GetQuick\Content\Forms\active()`, from gq-content 0.4.0).
 
+The route exists only while Gravity Forms' REST API is enabled
+([Installing Gravity Forms](#installing-gravity-forms), step 5). With the API
+disabled, a post that passes the gate still gets `404 rest_no_route`.
+
 Everything else stays `401 rest_auth_required`, including the REST index,
 reading a form, its entries and the submission route's validation endpoint.
 Gravity Forms then checks the form itself: whether it exists and is active, its
@@ -328,12 +358,21 @@ needs neither.
 
 ## Readiness
 
-| Command                                         | What it checks                                                                                                                                                                                                                                                          |
-| ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pnpm doctor`                                   | The form route exists (else run `gq sync`). `src/lib/content.ts` passes `forms` (warns if not). The CMS's `content-api.php` lets submissions through. With Turnstile, Sigillo staging has both keys.                                                                    |
-| `pnpm site:check:local`                         | With DDEV running, `ddev wp gq-forms status --format=json` must report Gravity Forms active, and every form that published content references free of diagnostics. A CMS without `wp gq-forms` has gq-content older than 0.4.0.                                         |
-| `pnpm site:check`                               | The production CMS's WPGraphQL has `getquickForms` (Gravity Forms active, with gq-content 0.4.0). Every form that published content references can be sent (`formsReadiness`). With Turnstile, both keys are present. An Access pair for the submissions path is whole. |
-| `wp gq-forms status [--format=json]` on the CMS | Gravity Forms' state, and each referenced form with its diagnostics and the pages that reference it, in every language. Exits 1 while any form has a diagnostic.                                                                                                        |
+| Command                                         | What it checks                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `pnpm doctor`                                   | The form route exists (else run `gq sync`). `src/lib/content.ts` passes `forms` (warns if not). The CMS's `content-api.php` lets submissions through. With Turnstile, Sigillo staging has both keys.                                                                                                                                                                                                                                                               |
+| `pnpm site:check:local`                         | With DDEV running, `ddev wp gq-forms status --format=json` must report Gravity Forms active, and every form that published content references free of diagnostics. A CMS without `wp gq-forms` has gq-content older than 0.4.0. DDEV's submissions route answers, as in production.                                                                                                                                                                                |
+| `pnpm site:check`                               | The production CMS's WPGraphQL has `getquickForms` (Gravity Forms active, with gq-content 0.4.0). Every form that published content references can be sent (`formsReadiness`). The submissions route answers an anonymous post: Gravity Forms validates an empty submission (`?_validate_only=1`) and stores no entry, and `404 rest_no_route` means its REST API is off. With Turnstile, both keys are present. An Access pair for the submissions path is whole. |
+| `wp gq-forms status [--format=json]` on the CMS | Gravity Forms' state, and each referenced form with its diagnostics and the pages that reference it, in every language. Exits 1 while any form has a diagnostic.                                                                                                                                                                                                                                                                                                   |
+
+The submissions check probes a form that published content references, or
+form 1 when none does yet: Gravity Forms registers the route for every form,
+so any form's answer shows whether the route exists. It fails on
+`404 rest_no_route` (Gravity Forms' REST API is off: [Installing Gravity
+Forms](#installing-gravity-forms), step 5), on `401 rest_auth_required` (the
+REST gate closes submissions) and on any answer that isn't Gravity Forms',
+such as a Cloudflare Access redirect. It sends the submissions path's Access
+pair when the Frontend has one.
 
 `pnpm site:check` reads the forms of the content WPGraphQL lists (on a
 bilingual Site, the view one GraphQL request returns). `wp gq-forms status` on

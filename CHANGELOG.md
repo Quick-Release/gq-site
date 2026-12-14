@@ -3,6 +3,22 @@
 All notable changes to `@getquick/site` are recorded here. Versions follow
 [Semantic Versioning](https://semver.org/); each release is tagged `v<version>`.
 
+## Unreleased
+
+- **`gq site check` catches form posts that can't reach Gravity Forms.** Gravity
+  Forms registers its REST submissions route (`/wp-json/gf/v2/forms/<id>/submissions`)
+  only while its REST API is enabled, and a fresh install has it disabled. With
+  the API off, every form post failed with `404 rest_no_route`, yet readiness
+  passed. A new `submissions` check, in `gq site check` and
+  `gq site check --local`, asks Gravity Forms to validate an empty submission
+  (`?_validate_only=1`, which stores no entry). It fails on `rest_no_route`,
+  on the REST gate's `401`, and on any answer that isn't Gravity Forms'. The
+  forms guide's `configure-gravity-forms.php` now enables the REST API on
+  every CMS deploy
+  ([#222](https://github.com/Quick-Release/gq-site/issues/222)). A Site with
+  `forms` adds those lines to its own copy, or enables the API in Forms →
+  Settings → REST API, and releases the CMS.
+
 ## 0.48.1 — 2026-12-14
 
 - **`gq ploi events` and `gq site check`'s `cms-events` read every page of a

@@ -10,14 +10,23 @@
 //                   handler supports (@getquick/content/forms'
 //                   formsReadiness): no CAPTCHA, upload, payment, page break,
 //                   conditional logic or other unsupported field.
+//   submissions     Gravity Forms' REST submissions route, where the form
+//                   route posts, exists and the CMS's REST gate lets an
+//                   anonymous post reach it. Gravity Forms registers gf/v2
+//                   only while its REST API is enabled (Forms → Settings →
+//                   REST API), which a fresh install isn't: then every post
+//                   is a 404 rest_no_route. The probe asks Gravity Forms to
+//                   validate an empty submission (?_validate_only=1), which
+//                   stores no entry and sends no notification.
 //   spam-controls   a Site that chose Turnstile has both of its keys.
 //   cms-access      the optional Access service token for the submissions
 //                   path is a whole pair.
 //
 // `gq site check` runs them against the production CMS through its public
 // GraphQL (what the Frontend reads; one language's view on a bilingual
-// Site), and `gq doctor` runs `wp gq-forms status` on the local CMS, which
-// lists every referenced form in every language. Results never carry a
+// Site) and its REST submissions route, and `gq site check --local` runs
+// `wp gq-forms status` on the local CMS, which lists every referenced form
+// in every language, and probes the local submissions route. Results never carry a
 // secret's value.
 
 import { formsReadiness, parseFormDescriptors } from "@getquick/content/forms";
@@ -82,13 +91,23 @@ export async function siteFormsReadiness({ ops, env, fetch }) {
   const checks = [];
   const active = await pluginCheck(cms, graphqlUrl);
   checks.push(add(active));
-  checks.push(
-    add(
-      active.status === "ok"
-        ? await fieldsCheck(cms, graphqlUrl, ops)
-        : skipped("form-fields", "Gravity Forms isn't active on the CMS"),
-    ),
-  );
+  if (active.status === "ok") {
+    const fields = await fieldsCheck(cms, graphqlUrl, ops);
+    checks.push(add(fields.check));
+    checks.push(
+      add(
+        await submissionsCheck({
+          fetch: cms,
+          origin: new URL(graphqlUrl).origin,
+          formId: fields.formIds[0],
+          env,
+        }),
+      ),
+    );
+  } else {
+    checks.push(add(skipped("form-fields", "Gravity Forms isn't active on the CMS")));
+    checks.push(add(skipped("submissions", "Gravity Forms isn't active on the CMS")));
+  }
   checks.push(add(spamCheck(ops, env)));
   const access = accessCheck(env);
   if (access) checks.push(add(access));
@@ -119,6 +138,7 @@ async function pluginCheck(fetch, graphqlUrl) {
   );
 }
 
+// The form-fields check, with the ids of the forms it read.
 async function fieldsCheck(fetch, graphqlUrl, ops) {
   const name = "form-fields";
   const descriptors = [];
@@ -147,12 +167,24 @@ async function fieldsCheck(fetch, graphqlUrl, ops) {
       after = connection.pageInfo.endCursor;
     }
   } catch (error) {
-    return notReady(
-      name,
-      `the forms published content references couldn't be read: ${messageOf(error)}`,
-      "retry",
-    );
+    return {
+      formIds: [],
+      check: notReady(
+        name,
+        `the forms published content references couldn't be read: ${messageOf(error)}`,
+        "retry",
+      ),
+    };
   }
+  return {
+    formIds: [...referencedBy.keys()],
+    check: fieldsVerdict({ descriptors, referencedBy, complete, ops }),
+  };
+}
+
+// What form-fields says of the forms published content references.
+function fieldsVerdict({ descriptors, referencedBy, complete, ops }) {
+  const name = "form-fields";
   const statusCommand = "wp gq-forms status on the CMS lists them";
   const readiness = formsReadiness(descriptors, { spam: formSpamControls(ops) });
   const pagesOf = (id) => [...(referencedBy.get(id) ?? [])].join(", ");
@@ -181,6 +213,90 @@ async function fieldsCheck(fetch, graphqlUrl, ops) {
     );
   }
   return ok(name, `${listed} can be sent${coverage}`);
+}
+
+/** The REST root's submissions route, as @getquick/content's form route posts to it. */
+export function submissionsProbeUrl(origin, formId) {
+  return `${new URL(origin).origin}/wp-json/gf/v2/forms/${formId}/submissions?_validate_only=1`;
+}
+
+/**
+ * Whether Gravity Forms' REST submissions route answers an anonymous post on
+ * the CMS at `origin`, as it must for the form route's posts. `formId` is a
+ * form published content references, when there is one: the route exists for
+ * every id, so any id tells whether it does. Gravity Forms only validates the
+ * empty submission (`_validate_only`): no entry, no notification. `fetch`
+ * reaches the CMS (cmsFetch); `env`'s GQ_FORMS_ACCESS pair, when whole, is
+ * sent as the Frontend sends it.
+ */
+export async function submissionsCheck({ fetch, origin, formId, env = {} }) {
+  const name = "submissions";
+  const id = Number.isInteger(formId) && formId > 0 ? formId : 1;
+  const url = submissionsProbeUrl(origin, id);
+  const route = `POST /wp-json/gf/v2/forms/${id}/submissions`;
+  let response;
+  try {
+    response = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+        ...formsAccessHeaders(env),
+      },
+      body: "{}",
+      redirect: "manual",
+      signal: AbortSignal.timeout(TIMEOUT),
+    });
+  } catch (error) {
+    return notReady(name, `the CMS's ${route} couldn't be reached: ${messageOf(error)}`, "retry");
+  }
+  const answer = await response.json().catch(() => null);
+  const code = typeof answer?.code === "string" ? answer.code : "";
+  if (code === "rest_no_route") {
+    return notReady(
+      name,
+      `the CMS has no ${route} (404 rest_no_route): Gravity Forms' REST API is off, so it registers no gf/v2 routes and every form post fails`,
+      `enable it (Forms → Settings → REST API), or let the CMS deploy enable it: configure-gravity-forms.php in docs/guides/forms.md#installing-gravity-forms, ${RELEASE_CMS}`,
+    );
+  }
+  if (response.status === 401 || code === "rest_auth_required") {
+    return notReady(
+      name,
+      `the CMS refuses an anonymous ${route} (${response.status}${code ? ` ${code}` : ""}): its REST gate closes form submissions, or gq-content's forms module doesn't see Gravity Forms active`,
+      `add the submissions exception to apps/cms/web/app/mu-plugins/content-api.php (docs/guides/forms.md#the-cmss-rest-gate), ${RELEASE_CMS}`,
+    );
+  }
+  if (
+    (response.status === 200 || response.status === 400) &&
+    answer &&
+    typeof answer === "object"
+  ) {
+    return ok(name, `the CMS's ${route} answers form posts (validated only, nothing stored)`);
+  }
+  if ((response.status >= 300 && response.status < 400) || response.status === 403) {
+    return notReady(
+      name,
+      `the CMS's ${route} answered HTTP ${response.status} without Gravity Forms' answer: Cloudflare Access or another proxy in front of the CMS stops the Frontend's posts`,
+      "give the Frontend an Access service token for the submissions path, GQ_FORMS_ACCESS_CLIENT_ID and GQ_FORMS_ACCESS_CLIENT_SECRET (docs/guides/forms.md#cms-behind-cloudflare-access)",
+    );
+  }
+  return notReady(
+    name,
+    `the CMS's ${route} answered HTTP ${response.status}${code ? ` ${code}` : ""}, not Gravity Forms' validation`,
+    "retry; if it persists, check the CMS's error log",
+  );
+}
+
+// The Frontend's Access pair for the submissions path, when whole.
+function formsAccessHeaders(env) {
+  const [id, secret] = FORMS_ACCESS_KEYS.map((key) => env[key]?.trim() ?? "");
+  if (!id || !secret) return {};
+  try {
+    new Headers({ "CF-Access-Client-Id": id, "CF-Access-Client-Secret": secret });
+  } catch {
+    return {};
+  }
+  return { "CF-Access-Client-Id": id, "CF-Access-Client-Secret": secret };
 }
 
 /** Whether the Site's spam controls have what they need, by Sigillo's names. */
@@ -240,14 +356,8 @@ export function accessCheck(env) {
  * `{ code, stdout }`.
  */
 export function localFormsStatus(result) {
-  const json = (result.stdout ?? "")
-    .trim()
-    .split("\n")
-    .findLast((line) => line.trim().startsWith("{"));
-  let report;
-  try {
-    report = JSON.parse(json ?? "");
-  } catch {
+  const report = parseFormsStatus(result);
+  if (!report) {
     return [
       notReady(
         "gq-forms",
@@ -283,6 +393,25 @@ export function localFormsStatus(result) {
     );
   }
   return checks;
+}
+
+/** The ids of the forms `wp gq-forms status --format=json` lists, in its order. */
+export function localFormIds(result) {
+  const forms = parseFormsStatus(result)?.forms;
+  return Array.isArray(forms) ? forms.map((form) => form?.id).filter(Number.isInteger) : [];
+}
+
+function parseFormsStatus(result) {
+  const json = (result.stdout ?? "")
+    .trim()
+    .split("\n")
+    .findLast((line) => line.trim().startsWith("{"));
+  try {
+    const report = JSON.parse(json ?? "");
+    return report && typeof report === "object" ? report : null;
+  } catch {
+    return null;
+  }
 }
 
 async function postGraphql(fetch, url, query, variables) {
