@@ -63,8 +63,8 @@ export async function inspectCmsEvents({ ops, token, secret, consentToken, fetch
     systemUser: site.system_user ?? ops.ploi.systemUser,
     domain: site.domain ?? ops.domains?.admin,
   });
-  const crontabs = (await client.request("GET", "/crontabs"))?.data ?? [];
-  const existing = findCrontab(crontabs, crontab);
+  // Every page: Ploi lists 15 crontabs a page, and a shared server has more.
+  const existing = findCrontab(await client.list("/crontabs"), crontab);
   return { client, sitePath, output, changed, crontab, existing };
 }
 
