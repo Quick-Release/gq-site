@@ -27,7 +27,7 @@ import { relaunchWithLocalCa } from "../db/sync.mjs";
 import { parseDotenv } from "../dotenv-text.mjs";
 import { frontendOrigin } from "../frontend/commands.mjs";
 import { siteLanguages, wordpressGraphqlUrl } from "../manifest/schema.mjs";
-import { localFormsStatus } from "../forms/readiness.mjs";
+import { localFormIds, localFormsStatus, submissionsCheck } from "../forms/readiness.mjs";
 import { isCommerce } from "../manifest/variant.mjs";
 import { localMediaReadiness } from "../media/readiness.mjs";
 import { commerceCmsReadiness, commerceSiteReadiness, themeCheck } from "./commerce-readiness.mjs";
@@ -181,7 +181,8 @@ export async function runSiteCommand({ argv, context, parsed, env, fetch, exec, 
 // installed with WPGraphQL and the GETQUICK fields the Frontend reads (a
 // commerce CMS: its Store API and the GETQUICK plugins' REST routes), and
 // uploads must stay on disk. A Site with `forms` also has Gravity Forms
-// active and only forms the Frontend can send (wp gq-forms status).
+// active, only forms the Frontend can send (wp gq-forms status), and Gravity
+// Forms' REST submissions route answering.
 async function localReadiness({ context, env, fetch, exec, commerce }) {
   const cmsRoot = join(context.projectRoot, CMS_PATH);
   const cmsEnv = await readIfPresent(join(cmsRoot, ".env"));
@@ -229,7 +230,17 @@ async function localReadiness({ context, env, fetch, exec, commerce }) {
         cwd: cmsRoot,
         env,
       });
-      checks.push(...localFormsStatus(status).map((check) => ({ area: "forms", ...check })));
+      const forms = localFormsStatus(status);
+      checks.push(...forms.map((check) => ({ area: "forms", ...check })));
+      // Gravity Forms active: its REST submissions route must answer too.
+      if (forms[0]?.name === "gravity-forms" && forms[0].status === "ok") {
+        const submissions = await submissionsCheck({
+          fetch,
+          origin: home,
+          formId: localFormIds(status)[0],
+        });
+        checks.push({ area: "forms", ...submissions });
+      }
     }
   }
   const media = localMediaReadiness({ ops: context.config, cmsEnv });

@@ -1,8 +1,8 @@
 // Headless forms readiness (gq-platform ADR 0009) for a Site whose gq.ops.json
 // declares `forms`: the production checks gq site check runs against the CMS's
 // public GraphQL and Sigillo's names, and the local CMS's wp gq-forms status.
-// The CMS is a stub answering as gq-content 0.4.0's forms module does, with
-// @getquick/content's own form fixtures.
+// The CMS is a stub answering as gq-content 0.4.0's forms module and Gravity
+// Forms' REST API do, with @getquick/content's own form fixtures.
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -11,12 +11,42 @@ import { CONTACT_FORM, UNSUPPORTED_FORM } from "@getquick/content/forms/testing"
 import {
   FORMS_QUERY,
   FORMS_SCHEMA_QUERY,
+  localFormIds,
   localFormsStatus,
   siteFormsReadiness,
 } from "../../src/forms/readiness.mjs";
-import { createFixtureSite, recordingExec, recordingFetch } from "../support/fixture-site.mjs";
+import {
+  createFixtureSite,
+  json,
+  recordingExec,
+  recordingFetch,
+} from "../support/fixture-site.mjs";
 
 const GRAPHQL = "https://cms.example.test/wp/graphql";
+const SUBMISSIONS =
+  /^https:\/\/cms\.example\.test\/wp-json\/gf\/v2\/forms\/(\d+)\/submissions\?_validate_only=1$/u;
+
+// Gravity Forms' answers to the validate-only probe of an empty submission.
+const VALIDATION_FAILED = () =>
+  json({ is_valid: false, validation_messages: { 1: "This field is required." } }, 400);
+const REST_API_OFF = () =>
+  json(
+    {
+      code: "rest_no_route",
+      message: "No route was found matching the URL and request method.",
+      data: { status: 404 },
+    },
+    404,
+  );
+const GATE_CLOSED = () =>
+  json(
+    {
+      code: "rest_auth_required",
+      message: "The REST API is available only to authenticated WordPress users.",
+      data: { status: 401 },
+    },
+    401,
+  );
 
 const OPS = {
   schemaVersion: 1,
@@ -33,8 +63,15 @@ const TURNSTILE_ENV = { TURNSTILE_SECRET_KEY: "secret-value", TURNSTILE_SITE_KEY
 // A CMS whose published entries reference `pages` (each a list of
 // { uri, forms }), one GraphQL page each; without Gravity Forms its schema
 // has no getquickForms.
-function cms({ active = true, pages = [[{ uri: "/contactos/", forms: [CONTACT_FORM] }]] } = {}) {
-  return recordingFetch(({ url, body }) => {
+// `submissions` answers the probe of Gravity Forms' REST submissions route.
+function cms({
+  active = true,
+  pages = [[{ uri: "/contactos/", forms: [CONTACT_FORM] }]],
+  submissions = VALIDATION_FAILED,
+} = {}) {
+  return recordingFetch((request) => {
+    const { url, body } = request;
+    if (SUBMISSIONS.test(url)) return submissions(request);
     assert.equal(url, GRAPHQL);
     const { query, variables } = JSON.parse(body);
     if (!active) {
@@ -98,6 +135,7 @@ test("a honeypot-only Site whose published forms are all supported is ready", as
     [
       ["gravity-forms", "ok"],
       ["form-fields", "ok"],
+      ["submissions", "ok"],
       ["spam-controls", "ok"],
     ],
   );
@@ -113,7 +151,105 @@ test("Gravity Forms not active on the CMS is not ready, and its forms aren't rea
   assert.match(byName["gravity-forms"].detail, /Gravity Forms isn't active there/u);
   assert.match(byName["gravity-forms"].action, /wordpress\.plugins.*wp gq-forms status/u);
   assert.equal(byName["form-fields"].status, "skipped");
+  assert.equal(byName["submissions"].status, "skipped");
   assert.equal(fetch.requests.length, 1);
+});
+
+test("the submissions route is probed without storing anything, for a form published content references", async () => {
+  const { ready, byName, fetch } = await check({
+    fetch: cms({ pages: [[{ uri: "/contactos/", forms: [{ ...CONTACT_FORM, id: 7 }] }]] }),
+  });
+
+  assert.equal(ready, true);
+  assert.equal(byName.submissions.status, "ok");
+  assert.match(byName.submissions.detail, /POST \/wp-json\/gf\/v2\/forms\/7\/submissions answers/u);
+  const probes = fetch.requests.filter(({ url }) => SUBMISSIONS.test(url));
+  assert.equal(probes.length, 1);
+  assert.equal(probes[0].url.match(SUBMISSIONS)[1], "7");
+  assert.equal(probes[0].method, "POST");
+  assert.equal(probes[0].body, "{}");
+  assert.equal(probes[0].headers["CF-Access-Client-Id"], undefined);
+
+  // With no form referenced yet the route still exists: form 1 stands in.
+  const none = await check({ fetch: cms({ pages: [[{ uri: "/", forms: null }]] }) });
+  assert.equal(none.byName.submissions.status, "ok");
+  assert.equal(
+    none.fetch.requests.find(({ url }) => SUBMISSIONS.test(url)).url.match(SUBMISSIONS)[1],
+    "1",
+  );
+});
+
+test("Gravity Forms' REST API switched off (rest_no_route) is not ready, though every form can be sent", async () => {
+  const { ready, byName } = await check({ fetch: cms({ submissions: REST_API_OFF }) });
+
+  assert.equal(ready, false);
+  assert.equal(byName["form-fields"].status, "ok");
+  assert.equal(byName.submissions.status, "not-ready");
+  assert.match(byName.submissions.detail, /404 rest_no_route/u);
+  assert.match(byName.submissions.detail, /Gravity Forms' REST API is off/u);
+  assert.match(byName.submissions.action, /Forms → Settings → REST API/u);
+  assert.match(byName.submissions.action, /configure-gravity-forms\.php/u);
+});
+
+test("a REST gate closed to submissions is not ready, pointing at content-api.php", async () => {
+  const { ready, byName } = await check({ fetch: cms({ submissions: GATE_CLOSED }) });
+
+  assert.equal(ready, false);
+  assert.equal(byName.submissions.status, "not-ready");
+  assert.match(byName.submissions.detail, /401 rest_auth_required/u);
+  assert.match(byName.submissions.action, /content-api\.php/u);
+});
+
+test("a form not found still proves the route; Access in the way, or no answer, is not ready", async () => {
+  const missing = await check({
+    fetch: cms({
+      submissions: () => json({ code: "not_found", message: "Form not found" }, 400),
+    }),
+  });
+  assert.equal(missing.byName.submissions.status, "ok");
+
+  const access = await check({
+    fetch: cms({
+      submissions: () =>
+        new Response(null, {
+          status: 302,
+          headers: { Location: "https://team.cloudflareaccess.com/cdn-cgi/access/login" },
+        }),
+    }),
+  });
+  assert.equal(access.ready, false);
+  assert.match(access.byName.submissions.detail, /HTTP 302/u);
+  assert.match(access.byName.submissions.action, /GQ_FORMS_ACCESS_CLIENT_ID/u);
+
+  const broken = await check({
+    fetch: cms({ submissions: () => new Response("<html>Error</html>", { status: 500 }) }),
+  });
+  assert.equal(broken.ready, false);
+  assert.match(broken.byName.submissions.detail, /HTTP 500/u);
+
+  const down = await check({
+    fetch: cms({
+      submissions: () => {
+        throw new Error("connect ECONNREFUSED");
+      },
+    }),
+  });
+  assert.equal(down.ready, false);
+  assert.equal(down.byName.submissions.action, "retry");
+});
+
+test("the probe carries the Frontend's whole Access pair for the submissions path, never a partial one", async () => {
+  const whole = await check({
+    env: { GQ_FORMS_ACCESS_CLIENT_ID: "forms-id", GQ_FORMS_ACCESS_CLIENT_SECRET: "forms-secret" },
+  });
+  const probe = whole.fetch.requests.find(({ url }) => SUBMISSIONS.test(url));
+  assert.equal(probe.headers["CF-Access-Client-Id"], "forms-id");
+  assert.equal(probe.headers["CF-Access-Client-Secret"], "forms-secret");
+  assert.doesNotMatch(JSON.stringify(whole.checks), /forms-secret/u);
+
+  const partial = await check({ env: { GQ_FORMS_ACCESS_CLIENT_ID: "forms-id" } });
+  const bare = partial.fetch.requests.find(({ url }) => SUBMISSIONS.test(url));
+  assert.equal(bare.headers["CF-Access-Client-Id"], undefined);
 });
 
 test("a published form with an unsupported field is not ready, naming the form, its page and why", async () => {
@@ -167,8 +303,12 @@ test("the submissions path's Access token must be a whole pair; Access on GraphQ
   });
   assert.equal(graphqlOnly.ready, true);
   assert.equal(graphqlOnly.byName["cms-access"].status, "warn");
-  // Access headers go to GraphQL only (docs/guides/cms-access.md).
+  // The GraphQL reader's Access headers go to GraphQL only (docs/guides/cms-access.md).
   for (const request of graphqlOnly.fetch.requests) {
+    if (SUBMISSIONS.test(request.url)) {
+      assert.equal(request.headers["CF-Access-Client-Id"], undefined);
+      continue;
+    }
     assert.equal(request.headers["CF-Access-Client-Id"], "id");
   }
 });
@@ -242,6 +382,13 @@ test("wp gq-forms status: inactive Gravity Forms, unsupported fields and a missi
     /form 2 \(Candidatura\) on \/candidatura\/ has unsupported-captcha/u,
   );
 
+  assert.deepEqual(
+    localFormIds(
+      status({ gravityForms: { active: true }, forms: [FORM_ROW, { ...FORM_ROW, id: 4 }] }),
+    ),
+    [1, 4],
+  );
+
   const old = localFormsStatus({
     code: 1,
     stdout: "Error: 'gq-forms' is not a registered wp command.",
@@ -250,7 +397,9 @@ test("wp gq-forms status: inactive Gravity Forms, unsupported fields and a missi
   assert.match(old[0].detail, /older than 0\.4\.0/u);
 });
 
-test("gq site check --local runs wp gq-forms status for a Site with forms", async () => {
+// A local CMS, DDEV running, whose wp gq-forms status lists FORM_ROW and whose
+// submissions route answers with `submissions`.
+async function localCheck({ submissions = VALIDATION_FAILED } = {}) {
   const fixture = await createFixtureSite({
     ops: OPS,
     files: { "apps/cms/.env": "WP_HOME='https://fixture-admin.ddev.site'\n" },
@@ -269,21 +418,45 @@ test("gq site check --local runs wp gq-forms status for a Site with forms", asyn
     }
     return { code: 1, stderr: `unexpected ${command} ${args.join(" ")}` };
   });
-  const fetch = recordingFetch(({ body }) =>
-    JSON.parse(body).query === "{ __typename }"
+  const fetch = recordingFetch((request) => {
+    if (request.url.includes("/wp-json/gf/v2/")) return submissions(request);
+    return JSON.parse(request.body).query === "{ __typename }"
       ? { data: { __typename: "RootQuery" } }
-      : { data: {} },
-  );
+      : { data: {} };
+  });
 
   const result = await fixture.run(["site", "check", "--local", "--json"], { exec, fetch });
+  const forms = JSON.parse(result.stdout).checks.filter(({ area }) => area === "forms");
+  return { result, forms, fetch };
+}
+
+test("gq site check --local runs wp gq-forms status and probes the local submissions route", async () => {
+  const { result, forms, fetch } = await localCheck();
 
   assert.equal(result.code, 0, result.stdout + result.stderr);
-  const forms = JSON.parse(result.stdout).checks.filter(({ area }) => area === "forms");
   assert.deepEqual(
     forms.map(({ name, status }) => [name, status]),
     [
       ["gravity-forms", "ok"],
       ["form-fields", "ok"],
+      ["submissions", "ok"],
     ],
   );
+  assert.ok(
+    fetch.requests.some(
+      ({ url, method }) =>
+        method === "POST" &&
+        url ===
+          "https://fixture-admin.ddev.site/wp-json/gf/v2/forms/1/submissions?_validate_only=1",
+    ),
+  );
+});
+
+test("gq site check --local fails while the local Gravity Forms' REST API is off", async () => {
+  const { result, forms } = await localCheck({ submissions: REST_API_OFF });
+
+  assert.notEqual(result.code, 0);
+  const submissions = forms.find(({ name }) => name === "submissions");
+  assert.equal(submissions.status, "not-ready");
+  assert.match(submissions.detail, /Gravity Forms' REST API is off/u);
 });
