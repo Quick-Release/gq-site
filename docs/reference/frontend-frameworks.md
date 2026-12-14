@@ -64,7 +64,8 @@ is modified here. CESAM's manifest project is `cesam`, regardless of its clone's
 Each skeleton pins the newest stable upstream releases that pass the
 Blueprint's checks, and the two share the toolchain pins (gq-platform ADR 0015
 decision 4). A version that fails a check is recorded here with the version
-pinned instead; no check is weakened for it. Pinned on 2026-11-12:
+pinned instead; no check is weakened for it. Pinned on 2026-11-12; Alchemy and
+Effect on 2026-12-14:
 
 | Package                                                                      | Astro skeleton | TanStack skeleton |
 | ---------------------------------------------------------------------------- | -------------- | ----------------- |
@@ -81,8 +82,8 @@ pinned instead; no check is weakened for it. Pinned on 2026-11-12:
 | `typescript` (`infra`, `infra/ci`, managed)                                  | ^7.0.2         | ^7.0.2            |
 | `vite-plus` (`vite` is its core)                                             | 1.6.0          | 1.6.0             |
 | `vitest`                                                                     | 5.1.0          | 5.1.0             |
-| `alchemy`, `@alchemy.run/cloudflare`, `@alchemy.run/frontend-frameworks`     | 2.0.0-beta.86  | 2.0.0-beta.86     |
-| `effect`, `@effect/platform-node`, `@effect/platform-node-shared` (override) | 4.1.4          | 4.1.4             |
+| `alchemy`, `@alchemy.run/cloudflare`, `@alchemy.run/frontend-frameworks`     | 2.0.0-beta.88  | 2.0.0-beta.88     |
+| `effect`, `@effect/platform-node`, `@effect/platform-node-shared` (override) | 4.2.1          | 4.2.1             |
 
 Gaps from the latest release:
 
@@ -92,7 +93,7 @@ Gaps from the latest release:
   replacement, `@astrojs/ts-content-mapper`, needs TypeScript 7.1, which is
   still a beta. The Astro Frontend stays on TypeScript 6.0.3, the latest 6.x.
   The TanStack Frontend and the managed `infra` packages use TypeScript 7.0.2.
-- **Alchemy beta.86, not the latest.** From 2.0.0-beta.84 the Cloudflare
+- **Alchemy: the packages and the state store.** From 2.0.0-beta.84 the Cloudflare
   provider is its own package, `@alchemy.run/cloudflare`: the managed
   `infra/*.ts` import it, and `infra/package.json` depends on it from the
   catalog. The Alchemy and Effect catalog entries, the
@@ -109,11 +110,25 @@ Gaps from the latest release:
   changes nothing the managed infra uses: its Cloudflare changes are to Durable
   Object class deletion and containers, and it was still inside pnpm's 24-hour
   `minimumReleaseAge` when 0.44.0 was cut.
-- **Effect 4.1.** Alchemy beta.79 to beta.84 import `effect/Crypto`, which
-  Effect 4.1 removed, and beta.85 and later need Effect `^4.1.0` (beta.86:
-  `^4.1.4`). So Effect moved with Alchemy twice: 4.0.7 for beta.84 (0.43.1)
-  and 4.1.4 for beta.86. `@effect/sql-d1` 4.1.4, which
-  `@alchemy.run/cloudflare` depends on, matches it again.
+- **Hop 3: beta.88 and store v9.** beta.88 (2026-12-03) is the latest and
+  ships `STORE_VERSION = 9`; beta.85 to beta.87 ship 8. On 2026-12-12 a
+  non-Blueprint project on the shared account (gq-telemetry) deployed with
+  beta.88 and upgraded the store to v9, after which no Site on beta.86 could
+  plan or deploy its Frontend (#216). The Blueprint moved to beta.88 and
+  Effect 4.2.1; the deploy guards map beta.88 and later to v9
+  (`storeProtocolOf`), so a beta.88 Site plans against a v9 store without
+  `--yes`, and still refuses to upgrade a v8 store unless
+  `--upgrade-state-store` is passed. beta.88's default compatibility date is
+  2026-11-17, so a Site's first beta.88 plan updates its Worker's date (seen
+  on megaverso-bnq: four updates, no replacement or deletion, every binding
+  kept).
+- **Effect moves with Alchemy.** Alchemy beta.79 to beta.84 import
+  `effect/Crypto`, which Effect 4.1 removed, and beta.85 to beta.86 need
+  Effect `^4.1.0` (beta.86: `^4.1.4`); beta.88 needs `~4.2.0`. So Effect
+  moved with Alchemy three times: 4.0.7 for beta.84 (0.43.1), 4.1.4 for
+  beta.86 and 4.2.1, the latest, for beta.88. `@effect/sql-d1`, which
+  `@alchemy.run/cloudflare` depends on (`~4.2.0` at beta.88), resolves to
+  4.2.1 with it.
   `scripts/smoke/sync-upgrade.sh` plans the stack as far as Cloudflare to catch
   a pair that can't load.
 - **Astro 7.4 for frontend-frameworks.** From beta.85,
@@ -123,15 +138,18 @@ Gaps from the latest release:
   fails when the installed Astro is outside that peer range. The fix is
   `pnpm --dir apps/frontend update astro@^7.4.0`.
 - **`capnp-es` and TypeScript 7.** `@alchemy.run/cloudflare-runtime` beta.84 to beta.86
-  depends on `capnp-es` 0.0.16, whose optional `typescript` peer is `^5 || ^6`.
+  depends on `capnp-es` 0.0.16, and beta.88 on `^0.0.17` (the latest); both
+  have an optional `typescript` peer of `^5 || ^6`.
   pnpm warns; builds, checks and the workerd probe pass.
 - **`@cloudflare/workers-types`.** 5.20261112.1 was published on 2026-11-12,
   inside pnpm's 24-hour `minimumReleaseAge`; the skeletons pin 5.20261110.1.
 
-An existing Site's catalog (Alchemy beta.79, beta.83 or beta.84, Effect
-4.0.0-rc.115, 4.0.7 or 4.1.4) moves to these pins on its next `gq sync`:
+An existing Site's catalog (Alchemy beta.79, beta.83, beta.84 or beta.86,
+Effect 4.0.0-rc.115, 4.0.7 or 4.1.4) moves to these pins on its next `gq sync`;
+a Site that already pinned beta.88 and Effect 4.2.1 itself keeps its values
+and `gq sync` records them as managed.
 `scripts/smoke/sync-upgrade.sh` syncs a 0.40.0 Site (`GQ_SYNC_FROM` picks
-another release; CI also runs 0.43.0 and 0.43.1), installs it, type-checks its `infra` under TypeScript 7
+another release; CI also runs 0.43.0, 0.43.1 and 0.47.0), installs it, type-checks its `infra` under TypeScript 7
 and plans its Frontend stack as far as Cloudflare. The
 Astro workspace keeps its `@napi-rs/wasm-runtime>@emnapi/runtime` override at
 1.11.3, the latest 1.x: without it pnpm still resolves an `@emnapi/runtime`

@@ -3,6 +3,27 @@
 All notable changes to `@getquick/site` are recorded here. Versions follow
 [Semantic Versioning](https://semver.org/); each release is tagged `v<version>`.
 
+## Unreleased
+
+- **Alchemy hop 3: beta.88 and Effect 4.2.1, for the v9 state store
+  (#216).** The managed `pnpm-workspace.yaml` keys of both skeletons, Astro
+  and TanStack (commerce included), move `alchemy`,
+  `@alchemy.run/cloudflare` and `@alchemy.run/frontend-frameworks` from
+  2.0.0-beta.86 to 2.0.0-beta.88, and `effect`, `@effect/platform-node` and
+  the `@effect/platform-node-shared` override from 4.1.4 to 4.2.1, the
+  latest of each. The account's shared Alchemy state store was upgraded to
+  v9 on 2026-12-12, and beta.86 (v8) can't plan or deploy against it, so
+  every Frontend deploy on the account stopped. The deploy guards now know
+  beta.88 speaks v9 (`storeProtocolOf` mapped every beta from 85 up to v8),
+  and the store-upgrade refusal names the Alchemy releases an upgrade would
+  lock out instead of hop 2's. No store upgrade is needed: the store already
+  runs v9. A Site adopts it by bumping `@getquick/site`, `gq sync`,
+  `pnpm install`, then `pnpm plan:frontend` (expect the Worker's
+  compatibility date to move to 2026-11-17, beta.88's default) before
+  deploying. A Site that already pinned beta.88 and Effect 4.2.1 locally
+  keeps those values, which `gq sync` now records as managed; drop its
+  `patches/@getquick__site.patch` and the `patchedDependencies` entry.
+
 ## 0.48.1 — 2026-12-14
 
 - **`gq ploi events` and `gq site check`'s `cms-events` read every page of a
