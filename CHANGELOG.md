@@ -23,6 +23,10 @@ All notable changes to `@getquick/site` are recorded here. Versions follow
   deploying. A Site that already pinned beta.88 and Effect 4.2.1 locally
   keeps those values, which `gq sync` now records as managed; drop its
   `patches/@getquick__site.patch` and the `patchedDependencies` entry.
+  beta.88's Astro build imports `alchemy` without declaring it, so new Astro
+  Sites list `"alchemy": "catalog:"` in `apps/frontend`'s devDependencies.
+  An existing Astro Site's full install already resolves it through `infra`;
+  adding the same line makes that explicit.
 
 ## 0.48.1 — 2026-12-14
 

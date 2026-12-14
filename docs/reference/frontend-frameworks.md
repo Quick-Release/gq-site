@@ -122,6 +122,15 @@ Gaps from the latest release:
   2026-11-17, so a Site's first beta.88 plan updates its Worker's date (seen
   on megaverso-bnq: four updates, no replacement or deletion, every binding
   kept).
+- **`alchemy` in the Astro Frontend.** From beta.88,
+  `@alchemy.run/frontend-frameworks/astro/source` (the Astro build) imports
+  `alchemy/AlchemyContext` and `alchemy/Util/effect` without declaring
+  `alchemy` as a dependency or peer. A full install resolves it only through
+  pnpm's hidden hoist of `infra`'s `alchemy`; an install without `infra`
+  fails with "Cannot find package 'alchemy'". The Astro skeleton's
+  `apps/frontend` declares `alchemy` from the catalog, next to the other
+  Alchemy and Effect packages its build resolves. The TanStack skeleton
+  builds through the Vite plugin, which doesn't import it.
 - **Effect moves with Alchemy.** Alchemy beta.79 to beta.84 import
   `effect/Crypto`, which Effect 4.1 removed, and beta.85 to beta.86 need
   Effect `^4.1.0` (beta.86: `^4.1.4`); beta.88 needs `~4.2.0`. So Effect
