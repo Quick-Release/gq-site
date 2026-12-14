@@ -3,6 +3,17 @@
 All notable changes to `@getquick/site` are recorded here. Versions follow
 [Semantic Versioning](https://semver.org/); each release is tagged `v<version>`.
 
+## Unreleased
+
+- **`gq ploi events` and `gq site check`'s `cms-events` read every page of a
+  server's crontabs.** They read only Ploi's first page (15 crontabs), so on a
+  server with more, the delivery retry crontab went unseen: `cms-events`
+  failed with "the server has no crontab running … retry-due" and each
+  `gq ploi events` added another identical crontab
+  ([#219](https://github.com/Quick-Release/gq-site/issues/219)). A Site that
+  ran it more than once should delete the duplicate retry crontabs in Ploi,
+  keeping one.
+
 ## 0.48.0 — 2026-12-12
 
 - **Latest WordPress only.** New Sites start on WordPress 7.2 (both CMS

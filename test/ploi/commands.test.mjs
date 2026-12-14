@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import test from "node:test";
 import { createFixtureSite, recordingExec, recordingFetch } from "../support/fixture-site.mjs";
+import { otherSitesCrontabs, ploiPage } from "../support/ploi-pages.mjs";
 
 const SHA = "0123456789abcdef0123456789abcdef01234567";
 const DEPLOY_SCRIPT = "#!/usr/bin/env bash\necho deploy v1.4.0\n";
@@ -107,6 +108,9 @@ function fakeProviders({
     const path = `${pathname.replace("/api/servers/12", "")}${search}`;
     const route = `${method} ${path}`;
     const data = body === undefined ? undefined : JSON.parse(body);
+    if (method === "GET" && pathname === "/api/servers/12/crontabs") {
+      return ploiPage(url, state.crontabs);
+    }
     switch (route) {
       case "GET ":
         return { data: { ip_address: SERVER_IP } };
@@ -138,9 +142,6 @@ function fakeProviders({
         state.deployed = data.variables;
         state.logs = [{ id: 4, type: "deploy" }, ...state.logs];
         return {};
-      case "GET /crontabs":
-      case "GET /crontabs?per_page=100":
-        return { data: state.crontabs };
       case "POST /crontabs":
         state.crontabs = [...state.crontabs, { id: state.crontabs.length + 1, ...data }];
         return { data: state.crontabs.at(-1) };
@@ -966,6 +967,27 @@ test("ploi events adds the crontab that retries the CMS's undelivered events eve
   assert.equal(again.code, 0, again.stderr);
   assert.match(again.stdout, /already has .* and the delivery retry crontab/u);
   assert.equal(fetch.requests.filter(({ method }) => method === "POST").length, 1);
+});
+
+test("ploi events finds its retry crontab past Ploi's first page of crontabs, and adds none", async () => {
+  // A shared server: 18 other crontabs first, so this Site's lands on page 2
+  // of Ploi's default 15 a page (#219).
+  const fixture = await site();
+  const { fetch, state } = fakeProviders({
+    state: {
+      env: `${READY_ENV}PUBLICATION_EVENT_SECRET='${EVENT_KEY}'\n`,
+      crontabs: [...otherSitesCrontabs(18), { id: 9, ...RETRY_CRONTAB }],
+    },
+  });
+  const env = { PLOI_API_TOKEN: "ploi-secret", PUBLICATION_EVENT_SECRET: EVENT_KEY };
+
+  const result = await fixture.run(["ploi", "events"], { env, fetch });
+
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(result.stdout, /already has .* and the delivery retry crontab/u);
+  assert.doesNotMatch(result.stdout, /\+ crontab/u);
+  assert.equal(state.crontabs.length, 19);
+  assert.ok(!fetch.requests.some(({ method }) => method === "POST" || method === "PATCH"));
 });
 
 test("ploi events keeps an existing retry crontab and warns when it runs less often", async () => {

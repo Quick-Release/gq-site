@@ -23,6 +23,7 @@ import {
   backupObjects,
 } from "../support/backups-bucket.mjs";
 import { createFixtureSite, recordingExec, recordingFetch } from "../support/fixture-site.mjs";
+import { otherSitesCrontabs, ploiPage } from "../support/ploi-pages.mjs";
 import { EDGE_CHECK_TOKEN, securityResponse, securityState } from "../support/security-world.mjs";
 import {
   CHECKOUT_FILES,
@@ -327,7 +328,7 @@ function world(overrides = {}) {
         return { data: { system_user: "fixture", domain: "admin.example.test" } };
       }
       if (method === "GET" && pathname === "/api/servers/12/crontabs") {
-        return { data: state.crontabs };
+        return ploiPage(url, state.crontabs);
       }
       const script = scripts({ method, pathname, body });
       if (script) return script;
@@ -712,6 +713,17 @@ test("a CMS without the event key or the retry crontab is not ready", async () =
   assert.match(byName["cms-events"].detail, /missing or different PUBLICATION_EVENT_SECRET/u);
   assert.match(byName["cms-events"].detail, /no crontab running .*wp gq-events retry-due/u);
   assert.match(byName["cms-events"].action, /pnpm ploi:events/u);
+});
+
+test("a CMS's crontabs count past Ploi's first page of a shared server's crontabs", async () => {
+  // 18 other Sites' crontabs first: this Site's land on page 2 of Ploi's
+  // default 15 a page (#219).
+  const { byName } = await check({
+    crontabs: [...otherSitesCrontabs(18), { id: 1, ...CRONTAB }, { id: 2, ...WP_CRON_CRONTAB }],
+  });
+
+  assert.equal(byName["cms-events"].status, "ok", byName["cms-events"].detail);
+  assert.equal(byName["cms-cron"].status, "ok", byName["cms-cron"].detail);
 });
 
 test("a CMS whose server doesn't run WordPress's scheduled events is not ready", async () => {
