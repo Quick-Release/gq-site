@@ -244,9 +244,43 @@ export const manifestSchema = z
               "hostname.",
           ),
         docs: hostname.optional(),
+        staging: z
+          .strictObject({
+            admin: hostname.optional().describe("The staging CMS's hostname."),
+            frontend: hostname.optional().describe("The staging Frontend's hostname."),
+          })
+          .refine(
+            ({ admin, frontend }) => admin !== undefined || frontend !== undefined,
+            "needs admin or frontend",
+          )
+          .optional()
+          .describe(
+            "The Site's staging hostnames, beside the production ones: infra/URLS.md lists " +
+              "them. Reference only: no gq command deploys to or checks them. Left out, the " +
+              "Site has no staging Site.",
+          ),
       })
       .superRefine(checkFrontendTarget)
       .optional(),
+    dns: z
+      .strictObject({
+        provider: name.describe(
+          "Who hosts the DNS of the Site's hostnames outside cloudflare.zoneName, such as " +
+            '"Client: OVH".',
+        ),
+        note: z
+          .string()
+          .trim()
+          .min(1)
+          .optional()
+          .describe("Anything else to know about that DNS, such as who to ask for a change."),
+      })
+      .optional()
+      .describe(
+        "DNS hosted outside Cloudflare, for a hostname outside cloudflare.zoneName (such as " +
+          "a domains.frontend with domains.frontendTarget): infra/URLS.md lists it. " +
+          "Reference only. Left out, every hostname's DNS is taken to be in the Cloudflare zone.",
+      ),
     preview: z
       .strictObject({
         cmsUrl: z

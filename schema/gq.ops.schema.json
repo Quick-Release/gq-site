@@ -72,11 +72,48 @@
         "docs": {
           "type": "string",
           "minLength": 1
+        },
+        "staging": {
+          "description": "The Site's staging hostnames, beside the production ones: infra/URLS.md lists them. Reference only: no gq command deploys to or checks them. Left out, the Site has no staging Site.",
+          "type": "object",
+          "properties": {
+            "admin": {
+              "description": "The staging CMS's hostname.",
+              "type": "string",
+              "minLength": 1
+            },
+            "frontend": {
+              "description": "The staging Frontend's hostname.",
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "additionalProperties": false
         }
       },
       "required": [
         "admin",
         "frontend"
+      ],
+      "additionalProperties": false
+    },
+    "dns": {
+      "description": "DNS hosted outside Cloudflare, for a hostname outside cloudflare.zoneName (such as a domains.frontend with domains.frontendTarget): infra/URLS.md lists it. Reference only. Left out, every hostname's DNS is taken to be in the Cloudflare zone.",
+      "type": "object",
+      "properties": {
+        "provider": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Who hosts the DNS of the Site's hostnames outside cloudflare.zoneName, such as \"Client: OVH\"."
+        },
+        "note": {
+          "description": "Anything else to know about that DNS, such as who to ask for a change.",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "provider"
       ],
       "additionalProperties": false
     },

@@ -32,6 +32,7 @@ import { deployStatusMarker } from "../ploi/provision.mjs";
 import { securityCheckSchedule } from "../site/schedule.mjs";
 import { frontendFramework } from "../manifest/schema.mjs";
 import { VERSION } from "../version.mjs";
+import { infraReference } from "./infra-reference.mjs";
 import { SECURITY_PACKAGES, SECURITY_PLUGINS } from "./security-plugins.mjs";
 import { editYamlKeys, keyPath, keySegments, parseYamlMapping, readYamlKey } from "./yaml-keys.mjs";
 
@@ -71,7 +72,8 @@ async function renderTemplate(template, manifest) {
 // own pins in the root package.json, `packageManager`
 // and `nodeEngine` (engines.node), so a copy of one can't drift, and the
 // versions a new site installs: `gqVersion` (this @getquick/site) and
-// `sigilloVersion` (the Sigillo CLI it is tested with). Only fully
+// `sigilloVersion` (the Sigillo CLI it is tested with), and infra/URLS.md's
+// sections (`infra.cms` and the rest). Only fully
 // generated and create-once templates, and managed keys' initial file, are
 // rendered; a section's or managed keys' template is used as it ships.
 function templateValues(manifest) {
@@ -107,6 +109,8 @@ function templateValues(manifest) {
     // Optional: a site without one keeps its code in Artifacts only, so it
     // renders empty rather than as a placeholder to fill in.
     "github.repository": manifest.github?.repository ?? "",
+    // infra/URLS.md's sections (infra-reference.mjs).
+    ...infraReference(manifest),
   };
 }
 

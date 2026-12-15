@@ -45,6 +45,7 @@ const MANAGED_PATHS = [
   "docs/agents/triage-labels.md",
   "docs/plans/README.md",
   "docs/research/README.md",
+  "infra/URLS.md",
   "infra/ci/Dockerfile",
   "infra/ci/cloudflare.ci.ts",
   "infra/ci/env.ts",

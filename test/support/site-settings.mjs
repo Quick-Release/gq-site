@@ -5,6 +5,7 @@
 import { recordingExec } from "./fixture-site.mjs";
 
 export const CONTENT_CHECKS = [
+  "pnpm exec gq sync --check",
   "pnpm run check",
   "pnpm run lint",
   "pnpm run test",

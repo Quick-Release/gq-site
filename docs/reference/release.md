@@ -16,8 +16,11 @@ The `content` defaults:
   `pnpm-workspace.yaml`, `gq.ops.json`, `infra`, `deploy/ploi/admin.sh`,
   `AGENTS.md`, `apps/cms/.gitignore`, `apps/cms/composer.json`,
   `apps/cms/composer.lock` and `apps/frontend/package.json`;
-- checks: `pnpm run check`, `lint`, `test`, `test:scripts`, `infra:check` and
-  `ci:check`, then `composer --working-dir=apps/cms validate`, `run lint` and
+- checks: first `pnpm exec gq sync --check`, so every check runs against
+  managed files and a `gq.ops.json` that are as `gq sync` writes them (it
+  fails on a pending migration, a stale or hand-edited managed file, and an
+  `infra/URLS.md` that lags the manifest); then `pnpm run check`, `lint`,
+  `test`, `test:scripts`, `infra:check` and `ci:check`, then `composer --working-dir=apps/cms validate`, `run lint` and
   `run test` (each requiring `php`);
 - required files: `apps/cms` `composer.json` and `.ddev/config.yaml`,
   `apps/frontend` `package.json` and `astro.config.mjs` (an Astro Frontend),
