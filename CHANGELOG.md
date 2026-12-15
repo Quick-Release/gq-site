@@ -19,6 +19,14 @@ All notable changes to `@getquick/site` are recorded here. Versions follow
   ([#227](https://github.com/Quick-Release/gq-site/issues/227)). A Site gets
   the file on its next `@getquick/site` update and `gq sync`; one that already
   has its own `infra/URLS.md` moves it aside first, as `gq sync` stops on it.
+- **`gq verify` runs `gq sync --check` first.** The pre-push hook,
+  `gq release push` and CI now fail while a Site's managed files or
+  `gq.ops.json` aren't as `gq sync` writes them: a pending manifest
+  migration, a managed file a newer `@getquick/site` would update, or a hand
+  edit to one. Before, nothing in a Site's checks caught that drift, and every
+  later check ran against stale deploy files. After updating
+  `@getquick/site`, run `gq sync` and commit what it writes before pushing.
+  A Site whose own `verify.checks` already runs it can drop that entry.
 
 ## 0.48.3 — 2026-12-15
 

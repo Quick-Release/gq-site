@@ -89,8 +89,9 @@ and so is `/gq/forms/` while `gq.ops.json` declares `forms`.
 Dashboard links come from `cloudflare.accountId` and the zone and bucket
 names. A value `gq.ops.json` doesn't have yet shows as _not set_, naming the
 key to fill in. To change the reference, change `gq.ops.json` and run
-`gq sync`; `gq sync --check` reports it while it lags the manifest, and a hand
-edit stops `gq sync` like any other managed file's. The file holds IDs and
+`gq sync`. `gq verify` (the pre-push hook, `gq release push` and CI) runs
+`gq sync --check` first, so a reference that lags the manifest fails it, and a
+hand edit stops `gq sync` like any other managed file's. The file holds IDs and
 hostnames that `gq.ops.json` already commits, never a token.
 
 The sandbox image (`infra/ci/Dockerfile`) runs the Node that `.nvmrc` and

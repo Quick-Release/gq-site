@@ -385,7 +385,12 @@ test("gq sync --manifest folds the content site's release config into its v1 man
     "gq.ops.json: migrated schema v0 → v1.\n" +
       "gq.ops.json: folded in shop-devtools.config.mjs and removed it.\n",
   );
-  assert.equal(result.stderr, RELEASE_BRANCH_WARNING);
+  // The config predates the sync check, which every Site now verifies first.
+  assert.equal(
+    result.stderr,
+    RELEASE_BRANCH_WARNING +
+      'warning: shop-devtools.config.mjs omits the content default check "pnpm exec gq sync --check", which gq now adds.\n',
+  );
   const { project, ...rest } = CONTENT_SITE_V0;
   const expected = {
     $schema: SCHEMA_URL,
@@ -572,7 +577,7 @@ test("folding keeps only what differs from the defaults and names defaults it ad
       ]),
       ...added(
         "check",
-        CONTENT_CHECKS.slice(1).map((line) => `"${line}"`),
+        CONTENT_CHECKS.filter((line) => line !== "pnpm run check").map((line) => `"${line}"`),
       ),
       'warning: shop-devtools.config.mjs runs "make" before the content default checks; ' +
         "gq now runs it after them.\n",

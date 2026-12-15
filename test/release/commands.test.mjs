@@ -271,7 +271,7 @@ test("release push stops when a check fails, before committing", async () => {
   const exec = recordingExec((call) => (call.command === "pnpm" ? { code: 2 } : answer(call)));
   const result = await site.run(["release", "push", "minor"], { exec });
   assert.equal(result.code, 1);
-  assert.equal(result.stderr, "gq: pnpm run check exited with code 2.\n");
+  assert.equal(result.stderr, "gq: pnpm exec gq sync --check exited with code 2.\n");
   assert.equal(exec.calls.at(-1).command, "pnpm");
 });
 

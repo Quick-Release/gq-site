@@ -157,7 +157,7 @@ test("gq verify runs the site's checks in order, in the site root, on the termin
     assert.equal(options[index].stdio, "inherit");
   }
   assert.match(result.stdout, /✓ pnpm run check \(\d+\.\ds\)/u);
-  assert.match(result.stdout, /All 9 checks passed in \d+\.\ds\./u);
+  assert.match(result.stdout, /All 10 checks passed in \d+\.\ds\./u);
   assert.equal(result.stderr, "");
 });
 
@@ -166,7 +166,7 @@ test("gq verify stops at the first failing check with its exit code", async () =
   const exec = machine({ codes: { "pnpm run check": 3 } });
   const result = await fixture.run(["verify", "--ci"], { exec });
   assert.equal(result.code, 3);
-  assert.deepEqual(actions(exec), ["pnpm run check"]);
+  assert.deepEqual(actions(exec), ["pnpm exec gq sync --check", "pnpm run check"]);
   assert.match(result.stderr, /✗ pnpm run check failed/u);
   assert.doesNotMatch(result.stdout, /checks passed/u);
 });
@@ -186,7 +186,7 @@ test("gq verify skips (and reports) the Composer checks locally without PHP", as
       /⚠ skipped composer --working-dir=apps\/cms validate — install Composer and run: pnpm cms:composer/u,
       label,
     );
-    assert.match(result.stdout, /All 6 checks passed in \d+\.\ds \(3 skipped\)\./u, label);
+    assert.match(result.stdout, /All 7 checks passed in \d+\.\ds \(3 skipped\)\./u, label);
   }
 });
 
@@ -197,7 +197,7 @@ test("gq verify --ci runs every check, PHP or not, without looking for Composer"
   assert.equal(result.code, 0, result.stderr);
   assert.equal(exec.calls.filter(isLookup).length, 0);
   assert.deepEqual(actions(exec), CONTENT_CHECKS);
-  assert.match(result.stdout, /All 9 checks passed/u);
+  assert.match(result.stdout, /All 10 checks passed/u);
 });
 
 test("gq verify honours the requirements a site declares on its checks", async () => {
@@ -247,11 +247,11 @@ test("a commerce site's default checks are content's, with its Frontend's build"
   const result = await fixture.run(["verify", "--ci"], { exec });
   assert.equal(result.code, 0, result.stderr);
   assert.deepEqual(actions(exec), [
-    ...CONTENT_CHECKS.slice(0, 3),
+    ...CONTENT_CHECKS.slice(0, 4),
     "pnpm run build",
-    ...CONTENT_CHECKS.slice(3),
+    ...CONTENT_CHECKS.slice(4),
   ]);
-  assert.match(result.stdout, /All 10 checks passed/u);
+  assert.match(result.stdout, /All 11 checks passed/u);
 });
 
 test("gq verify refuses a check requirement it doesn't know", async () => {

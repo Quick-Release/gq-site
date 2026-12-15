@@ -23,6 +23,9 @@ const COMPOSER_CHECK = (...args) => ({
   requires: ["php"],
 });
 
+// Through the Site's own install of gq, which a Site's package.json pins.
+const SYNC_CHECK = { cmd: "pnpm", args: ["exec", "gq", "sync", "--check"] };
+
 const CONTENT_DEFAULTS = {
   release: {
     jsonFiles: ["package.json", "apps/frontend/package.json"],
@@ -44,9 +47,13 @@ const CONTENT_DEFAULTS = {
     ],
   },
   // What `gq verify`, the pre-push hook, `gq release push` and Cloudflare
-  // CI run, in order.
+  // CI run, in order. First, that the managed files and gq.ops.json are as
+  // gq sync writes them (gq sync --check: no network, no secrets), so no
+  // later check runs against a stale deploy file, and infra/URLS.md can't lag
+  // the manifest.
   verify: {
     checks: [
+      SYNC_CHECK,
       { cmd: "pnpm", args: ["run", "check"] },
       { cmd: "pnpm", args: ["run", "lint"] },
       { cmd: "pnpm", args: ["run", "test"] },
@@ -74,9 +81,9 @@ export const VARIANT_DEFAULTS = {
     release: CONTENT_DEFAULTS.release,
     verify: {
       checks: [
-        ...CONTENT_DEFAULTS.verify.checks.slice(0, 3),
+        ...CONTENT_DEFAULTS.verify.checks.slice(0, 4),
         { cmd: "pnpm", args: ["run", "build"] },
-        ...CONTENT_DEFAULTS.verify.checks.slice(3),
+        ...CONTENT_DEFAULTS.verify.checks.slice(4),
       ],
     },
     doctor: {
