@@ -293,7 +293,11 @@ setting `"roots/wordpress"` in `apps/cms/composer.json` to the blueprint's
 pin, committing it, and then running `gq release package roots/wordpress`
 (`pnpm release:package roots/wordpress` under `staging`). That updates
 `composer.lock`, commits it and deploys the CMS, whose activation runs
-`wp core update-db`.
+`wp core update-db`. It updates `roots/wordpress` together with the
+`roots/wordpress-no-content` version it requires exactly. Before 0.48.3
+([#224](https://github.com/Quick-Release/gq-site/issues/224)) the command
+couldn't move that package and stopped at Composer, so a Site upgrades
+`@getquick/site` to 0.48.3 or later first.
 
 ## Deferred: fleet rollout
 

@@ -16,12 +16,14 @@ const core = (version) => [
     name: "fixture/wordpress",
     version,
     type: "metapackage",
-    require: { "fixture/wordpress-no-content": version },
+    // Like roots/wordpress: its exact -no-content version, and a dependency
+    // the root requires too, which the update must leave alone (no -W).
+    require: { "fixture/wordpress-no-content": version, "fixture/other": "^1.0" },
   },
 ];
 
-// A CMS that requires fixture/wordpress (at `pin`) and another package the
-// update must leave alone, from repositories that offer both versions.
+// A CMS that requires fixture/wordpress (at `pin`) and fixture/other, which
+// fixture/wordpress also requires, from repositories that offer both versions.
 async function cms(pin) {
   const root = await temporaryDirectory();
   const write = (require) =>
@@ -83,7 +85,8 @@ test(
     assert.deepEqual(await locked(), {
       "fixture/wordpress": "7.2.0",
       "fixture/wordpress-no-content": "7.2.0",
-      // Another root requirement stays where it was locked.
+      // A shared root requirement stays where it was locked: -W would move it
+      // to 1.1.0.
       "fixture/other": "1.0.0",
     });
   },
