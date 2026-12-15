@@ -69,6 +69,30 @@ site's languages). On a Site on the content package pair, the Frontend's
 `/gq/events`, `/gq/refresh` and `/gq/consent` routes are fully generated too,
 and so is `/gq/forms/` while `gq.ops.json` declares `forms`.
 
+### The Site's URL reference
+
+`infra/URLS.md` lists every URL and Cloudflare resource the Site uses, and
+`gq sync` writes it from `gq.ops.json`, so every Site has it in the same shape:
+
+- the WordPress CMS (`domains.admin`, its stage from `ploi.stage`), its admin
+  and GraphQL URLs, and its Ploi site;
+- the Frontend (`domains.frontend`, and `domains.frontendTarget` for one on
+  the client's own domain), its Workers and `domains.docs`;
+- the staging Sites, `domains.staging.admin` and `domains.staging.frontend`;
+- the Cloudflare zone, and for each hostname whether its DNS is in the zone
+  or with `dns.provider`;
+- the media bucket and URL (`media`), the database backups bucket, prefix
+  and retention (`backups`), and the releases and CI buckets on R2;
+- the Cloudflare account, the GitHub repository, the Artifacts repository
+  and the CI Worker.
+
+Dashboard links come from `cloudflare.accountId` and the zone and bucket
+names. A value `gq.ops.json` doesn't have yet shows as _not set_, naming the
+key to fill in. To change the reference, change `gq.ops.json` and run
+`gq sync`; `gq sync --check` reports it while it lags the manifest, and a hand
+edit stops `gq sync` like any other managed file's. The file holds IDs and
+hostnames that `gq.ops.json` already commits, never a token.
+
 The sandbox image (`infra/ci/Dockerfile`) runs the Node that `.nvmrc` and
 `.mise.toml` pin (24.21.0), installed from nodejs.org's official build and
 checked against its published SHA-256, in place of the Node its

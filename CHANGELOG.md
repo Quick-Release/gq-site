@@ -3,6 +3,23 @@
 All notable changes to `@getquick/site` are recorded here. Versions follow
 [Semantic Versioning](https://semver.org/); each release is tagged `v<version>`.
 
+## Unreleased
+
+- **Every Site gets a URL reference, `infra/URLS.md`.** `gq sync` writes it
+  from `gq.ops.json` as a fully generated file: the WordPress CMS, the
+  Frontend and its Worker, the staging Sites, where each hostname's DNS is
+  (the Cloudflare zone, or the DNS host outside it), the media, database
+  backups, releases and CI buckets on R2, and the account, repository and CI
+  Worker, with Cloudflare dashboard links. A value the manifest lacks shows as
+  not set, naming its key. `gq sync --check` reports the file while it lags
+  the manifest. Two optional manifest keys feed it: `domains.staging`
+  (`admin`, `frontend`), the staging hostnames, and `dns` (`provider`,
+  `note`), who hosts the DNS of hostnames outside `cloudflare.zoneName`. Both
+  are reference only: no command deploys to or checks them
+  ([#227](https://github.com/Quick-Release/gq-site/issues/227)). A Site gets
+  the file on its next `@getquick/site` update and `gq sync`; one that already
+  has its own `infra/URLS.md` moves it aside first, as `gq sync` stops on it.
+
 ## 0.48.3 — 2026-12-15
 
 - **`gq release package` can upgrade WordPress core.** It ran

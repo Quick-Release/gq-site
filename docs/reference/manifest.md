@@ -28,10 +28,10 @@ site root. Every site-relative path resolves from there. `--project <dir>` or
 ([ADR 0002](https://github.com/Quick-Release/gq-site/blob/main/docs/adr/0002-generate-sites-from-a-versioned-manifest.md)):
 `schemaVersion`, `project` and `variant` (`content` or `commerce`) are
 required, `domains` has the roles `admin` and `frontend`, an optional
-`docs`, and an optional `frontendTarget` (and `frontendProxy`) for a
+`docs` and `staging`, and an optional `frontendTarget` (and `frontendProxy`) for a
 Frontend on the client's own domain (see below), and an unknown or misspelt key fails by its path. The blocks each
 command reads (`ploi`, `cloudflare`, `releases`, `media`, `backups`, `local`,
-`artifacts`, `ci`, `github`, `sigillo`, `consent`, `forms`, `composer`, `wordpress.plugins`,
+`artifacts`, `ci`, `github`, `sigillo`, `consent`, `dns`, `forms`, `composer`, `wordpress.plugins`,
 `wordpress.graphqlPath`, `wordpress.locale`, `wordpress.languages`) are optional; a command names
 the keys it needs. `artifacts.jurisdiction` is where `gq cloudflare ci`
 creates the Artifacts namespace: `eu` (the default when it's left out),
@@ -58,6 +58,12 @@ names the Frontend's hostname in `cloudflare.zoneName`. That hostname is the
 Worker's Custom Domain and the CNAME target of the public one, which is served as a Cloudflare for SaaS custom hostname. It
 must be in the zone, and `domains.frontend` must not be. See
 [A Frontend on the client's own domain](../guides/provisioning.md#a-frontend-on-the-clients-own-domain).
+`domains.staging` names the Site's staging hostnames, `admin` and/or
+`frontend` (at least one), and `dns` records who hosts the DNS of the Site's
+hostnames outside `cloudflare.zoneName` (`provider`, such as
+`"Client: OVH"`, and an optional `note`). Both are reference only: `gq sync`
+lists them in the Site's [URL reference](../guides/sites.md#the-sites-url-reference)
+(`infra/URLS.md`), and no command deploys to or checks them.
 `domains.frontendProxy` changes how the public hostname is served: a reverse
 proxy we run outside Cloudflare serves it, with its own certificate, and
 forwards to `frontendTarget` with `Host` and SNI `frontendTarget`. It needs

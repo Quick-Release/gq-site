@@ -146,6 +146,10 @@
       "variants": ["content"]
     },
     {
+      "path": "infra/URLS.md",
+      "template": "templates/infra/URLS.md"
+    },
+    {
       "path": "infra/package.json",
       "template": "templates/infra/package.json"
     },

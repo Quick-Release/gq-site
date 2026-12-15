@@ -210,11 +210,11 @@ test("an invalid manifest fails naming each key path", async () => {
         schemaVersion: 1,
         project: "fixture",
         variant: "content",
-        domains: { admin: "admin.example.test", staging: "staging.example.test" },
+        domains: { admin: "admin.example.test", stage: "staging.example.test" },
         ploi: { serverID: "12" },
         wordpress: { plugins: ["getquick-config", 7] },
       },
-      "domains.frontend is required; domains.staging is not a known key; " +
+      "domains.frontend is required; domains.stage is not a known key; " +
         "ploi.serverID is not a known key; " +
         "wordpress.plugins[1]: Invalid input: expected string, received number",
     ],
