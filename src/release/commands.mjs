@@ -317,8 +317,9 @@ export function packageUpdateArgs(name) {
 }
 
 // `gq release package <composer-package>`: a fast redeploy of one Composer
-// package. Updates just that package in apps/cms/composer.lock (with the
-// registry login, like `gq cms composer update`), prepares the release at the
+// package. Updates that package in apps/cms/composer.lock, with the
+// dependencies it alone brings (packageUpdateArgs), using the registry login
+// like `gq cms composer update`. Prepares the release at the
 // current VERSION, commits, and deploys that commit with `gq ploi release`.
 // Nothing is pushed, tagged or bumped: the archive is keyed by the commit, so
 // each redeploy is its own. Resolves to the Ploi release's exit code.
