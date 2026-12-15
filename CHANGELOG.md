@@ -3,7 +3,7 @@
 All notable changes to `@getquick/site` are recorded here. Versions follow
 [Semantic Versioning](https://semver.org/); each release is tagged `v<version>`.
 
-## Unreleased
+## 0.49.0 — 2026-12-15
 
 - **Every Site gets a URL reference, `infra/URLS.md`.** `gq sync` writes it
   from `gq.ops.json` as a fully generated file: the WordPress CMS, the
